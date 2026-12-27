@@ -37,6 +37,8 @@ if trend_server.rules_file.exists():
 @app.route('/api/workspace-layout', methods=['GET', 'POST'])
 def layout():
     if request.method == 'POST':
+        if request.headers.get('Origin') not in (None, request.host_url.rstrip('/')):
+            return jsonify(error='来源无效'), 403
         value = request.get_json()
         if not isinstance(value, dict) or not isinstance(value.get('pages'), list):
             return jsonify(error='布局格式无效'), 400
@@ -210,6 +212,8 @@ def clear_trend_events():
 @app.route('/api/trend', methods=['GET', 'POST'])
 def trend():
     if request.method == 'POST':
+        if request.headers.get('Origin') not in (None, request.host_url.rstrip('/')):
+            return jsonify(error='来源无效'), 403
         return trend_server.index()
     return jsonify(trend_server.state())
 
