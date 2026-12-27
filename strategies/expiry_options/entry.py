@@ -12,7 +12,7 @@ def schedule(group):
             day -= timedelta(days=1)
     if day.year < 2026:
         return None
-    return f"{day} " + ("09:30" if group["series"].startswith("CFFEX.") else "09:00")
+    return f"{day} " + ("09:35" if group["series"].startswith("CFFEX.") else "09:05")
 
 
 def product(series):

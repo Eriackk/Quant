@@ -1,0 +1,9 @@
+#trading #books .level:is(.day-high,.day-low), #ladders tr:is(.day-high,.day-low) > td {position:relative}
+#trading #books .level.day-high::before, #trading #books .level.day-low::after,
+#ladders tr.day-high > td::before, #ladders tr.day-low > td::after {
+  position:absolute;left:0;right:0;height:1px;content:"";pointer-events:none;z-index:2;
+}
+#trading #books .level.day-high::before, #ladders tr.day-high > td::before {top:0;background:#f6dc88}
+#trading #books .level.day-low::after, #ladders tr.day-low > td::after {bottom:0;background:#90cff7}
+
+

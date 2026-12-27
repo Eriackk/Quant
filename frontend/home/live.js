@@ -16,6 +16,8 @@ async function api(path,data){
   return value;
 }
 const busy=new Set(),canceling=new Set(),orderIds=new Set();
+let marketClosed=false;
+let connectionLabel="等待连接";
 let fundsPending=false,accountReady=false,quotesReady=false,accountFunds=null,orderHistory=[];
 function isFresh(book){
   if(!book?.stamp)return false;
@@ -62,11 +64,13 @@ function setConnection(text){
 }
 function applyState(s){
   const becameReady=!quotesReady&&s.market==="ready";
+  marketClosed=s.connection==="closed";
   accountReady=s.connected;
   quotesReady=s.market==="ready";
   if(becameReady&&prepared)watchBooks();
   const a=s.account;
-  const status=accountReady?"SimNow 已连接":({closed:"休市 · SimNow 未连接",error:"SimNow 连接失败",syncing:"账户同步中"}[s.connection]||"SimNow 未连接");
+  connectionLabel=({closed:"休市等待",connecting:"正在连接",retry:"自动重连",error:"登录异常",syncing:"同步账户",ready:"已连接"})[s.connection]||"未连接";
+  const status="SimNow "+connectionLabel;
   setConnection(status+(quotesReady?" · 天勤行情":" · 天勤未就绪"));
   fundsPending=s.funds_pending;
   accountFunds=a.funds?.[0]||null;
@@ -161,6 +165,7 @@ async function loadChart(refresh=false){
   if(key!==chartKey){chartKey=key;chartBars=[];draw();$("quote").textContent="";}
   $("note").textContent=mode==="v"?"时间价值 · 按相同时间的期权和标的收盘价计算":"天勤行情 · "+c.full;
   if(mode==="v"&&!c.underlying){$("note").textContent="暂缺标的行情";return;}
+  if(!chartBars.length && c.series)chartLoading($("plot"),"正在加载 K 线");
   chartPending=true;
   const bars=s=>api("bars?preview=1&days=7&symbol="+encodeURIComponent(s)+"&period="+step).then(x=>x.bars);
   try{
@@ -176,7 +181,7 @@ async function loadChart(refresh=false){
     if(!chartBars.length)$("quote").textContent="暂无可用行情";
     draw();
   }catch{if(version===chartVersion)$("note").textContent="图表未更新，等待天勤行情";}
-  finally{if(version===chartVersion)chartPending=false;}
+  finally{if(version===chartVersion){chartPending=false;chartLoading($("plot"),null)}}
 }
 function startWorkspace(){
   if(!served){

@@ -1,0 +1,34 @@
+canvas.quant-pending{visibility:hidden}
+.quant-loader{
+  position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);
+  display:grid;justify-items:center;gap:13px;pointer-events:none;
+  font:500 12px/1.5 Arial,"Microsoft YaHei",sans-serif;letter-spacing:.09em;
+  white-space:nowrap;color:inherit;animation:quant-enter .24s ease-out both;
+}
+.quant-loader>div{display:flex;align-items:center;gap:4px;height:36px}
+.quant-loader>div:before,.quant-loader>div:after{
+  content:"";width:34px;height:1px;background:currentColor;opacity:.24;margin:0 6px
+}
+.quant-loader i{height:34px;width:2px;background:currentColor;animation:quant-tick 1.95s ease-in-out infinite}
+.quant-loader span{opacity:.72}
+@keyframes quant-enter{from{opacity:0}to{opacity:1}}
+@keyframes quant-tick{
+  0%,58%,100%{transform:scaleY(.12);opacity:.29}
+  22%{transform:scaleY(1);opacity:1}
+  39%{transform:scaleY(.32);opacity:.58}
+  47%{transform:scaleY(.49);opacity:.68}
+}
+@media(prefers-reduced-motion:reduce){
+  .quant-loader,.quant-loader i{animation:none}
+  .quant-loader i{height:9px}
+  .quant-loader i:nth-child(3n){height:19px}
+}
+.panel .quant-loader{color:#dedede!important}
+.pair-empty canvas,.pair-empty-label {visibility:hidden}
+/* Cancel the desk root inversion locally, below floating controls. */
+.panel .quant-loader.pair-wait{
+  filter:invert(1);color:#fff!important;animation:none;z-index:1;
+}
+.panel .quant-loader.pair-wait span{
+  opacity:1;white-space:pre-line;text-align:center;font-size:14px;line-height:1.7;color:inherit!important;
+}

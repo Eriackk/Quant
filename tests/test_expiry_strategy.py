@@ -16,13 +16,13 @@ P=FUT+"P8100"
 GROUP=dict(series=FUT,expiry="2026-12-25",underlying=FUT,
            options=[[C,"C",8300],[P,"P",8100],[FUT+"C8000","C",8000],
                     [FUT+"C8500","C",8500],[FUT+"P7900","P",7900],[FUT+"P8000","P",8000]])
-AT="2026-12-22 09:00"
+AT="2026-12-22 09:05"
 
 
 class StrategyTests(TestCase):
     def test_schedule(self):
         self.assertEqual(strategy.schedule(GROUP),AT)
-        self.assertEqual(strategy.schedule(dict(GROUP,expiry="2026-10-12")),"2026-09-30 09:00")
+        self.assertEqual(strategy.schedule(dict(GROUP,expiry="2026-10-12")),"2026-09-30 09:05")
 
     def test_selection(self):
         q={s:{"price":v} for s,v in zip([FUT,C,P,FUT+"C8000",FUT+"C8500",FUT+"P7900",FUT+"P8000"],
@@ -60,7 +60,7 @@ class StrategyTests(TestCase):
     def place(self,data):
         self.sent.append(data)
         ref=str(len(self.sent))
-        self.engine.journal[ref]=dict(symbol=data["symbol"],click_id=data["click_id"],status="0",fills=[dict(price=data["price"],time="09:00:05")])
+        self.engine.journal[ref]=dict(symbol=data["symbol"],click_id=data["click_id"],status="0",fills=[dict(price=data["price"],time="09:05:05")])
         return jsonify(ref=ref)
 
     def test_cycle(self):
@@ -80,7 +80,7 @@ class StrategyTests(TestCase):
         self.assertEqual([(r["mode"],r["side"],r["price"]) for r in self.sent[2:]],[("close","buy",10)]*2)
 
     def test_missed(self):
-        self.clock.now.return_value=datetime.fromisoformat(AT+":04+08:00").replace(minute=1)
+        self.clock.now.return_value=datetime.fromisoformat(AT+":04+08:00").replace(minute=6)
         strategy.step(self.job,self.engine)
         self.assertEqual(self.job["state"],"missed")
         self.assertFalse(self.sent)
@@ -94,7 +94,7 @@ class StrategyTests(TestCase):
 
     def test_api(self):
         self.engine.ORIGIN="http://127.0.0.1:5353"
-        self.clock.now.return_value=datetime.fromisoformat("2026-12-21T09:00:00+08:00")
+        self.clock.now.return_value=datetime.fromisoformat("2026-12-21T09:05:00+08:00")
         self.enterContext(patch.object(strategy,"jobs",{}))
         worker=self.enterContext(patch.object(strategy,"Thread"))
         strategy.install(self.engine)
@@ -114,11 +114,11 @@ class StrategyTests(TestCase):
     def test_px_after_weekend(self):
         group=dict(GROUP, expiry="2026-12-29")
         for when,expected in [
-            ("2026-12-23 13:00","2026-12-24 09:00"),
-            ("2026-12-25 08:50","2026-12-25 09:00"),
-            ("2026-12-25 23:08","2026-12-28 09:00"),
-            ("2026-12-28 09:00","2026-12-28 09:00"),
-            ("2026-12-28 09:01",None),("2026-12-29 08:59",None)]:
+            ("2026-12-23 13:00","2026-12-24 09:05"),
+            ("2026-12-25 08:50","2026-12-25 09:05"),
+            ("2026-12-25 23:08","2026-12-28 09:05"),
+            ("2026-12-28 09:05","2026-12-28 09:05"),
+            ("2026-12-28 09:06",None),("2026-12-29 08:59",None)]:
             self.assertEqual(strategy.next_open(group,datetime.fromisoformat(when)),expected)
 
     def test_restart_and_rollover(self):
@@ -128,7 +128,7 @@ class StrategyTests(TestCase):
         strategy.install(self.engine)
         self.assertIn("CZCE.PX",strategy.enabled)
         future=dict(GROUP,series="CZCE.PX703",expiry="2027-01-22")
-        now=datetime.fromisoformat("2026-12-23T09:00:04+08:00")
+        now=datetime.fromisoformat("2026-12-23T09:05:04+08:00")
         self.clock.now.return_value=now
         self.assertTrue(strategy.summary(future,now)["enabled"])
         self.assertFalse(strategy.summary(dict(future,series="CZCE.SR703"),now)["enabled"])
@@ -136,7 +136,7 @@ class StrategyTests(TestCase):
         strategy.scan(self.engine,now)
         self.assertEqual(worker.call_count,2) # monitor and exactly one execution
         for book in self.engine.books.values():
-            book["stamp"]="2026-12-23 09:00:03"
+            book["stamp"]="2026-12-23 09:05:03"
         job=strategy.jobs[FUT]
         strategy.step(job,self.engine)
         self.assertEqual(len(self.sent),2)

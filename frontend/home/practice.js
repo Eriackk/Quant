@@ -26,10 +26,14 @@ class PracticeMarket {
     this.quote(symbol,0);
   }
 
-  quote(symbol,step){
+  quote(symbol,step,session){
     const b=this.books[symbol];
     const move=(price,n)=>+(price+n*b.tick).toFixed(8);
     b.last=Math.max(b.lower,Math.min(move(b.upper,-5),move(b.last,step)));
+    const day=session||new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    if(day!==b.session){b.session=day;b.dayHigh=b.dayLow=b.last}
+    b.dayHigh=Math.max(b.dayHigh,b.last);
+    b.dayLow=Math.min(b.dayLow,b.last);
     const bid=Math.max(b.lower,move(b.last,step>0?-1:0));
     const levels=sign=>Array.from({length:5},(_,i)=>[
       move(bid,(sign>0?1:0)+sign*i),2+Math.floor(this.random()*24)]).filter(([p])=>p>=b.lower);

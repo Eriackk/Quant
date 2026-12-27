@@ -81,7 +81,9 @@ async def load_calendar(api, codes):
             underlying = info.underlying_symbol
             if underlying not in codes:
                 underlying = key if key in codes else None
-            rows.append(dict(series=key, underlying=underlying,expiry=str(expiry),options=options))
+            hours={k:getattr(info,"trading_time_"+k,None) or [] for k in ("day","night")}
+            rows.append(dict(series=key, underlying=underlying,expiry=str(expiry),options=options,
+                             hours=hours if hours["day"] else None))
     from expiry_options.entry import schedule
     for row in rows:
         row["open_at"] = schedule(row)

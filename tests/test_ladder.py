@@ -121,22 +121,16 @@ class PositionsTest(unittest.TestCase):
         self.assertEqual(len(l.account["trades"]), 1)
         self.assertEqual(l.live_account(), l.account)
 
-    def test_reconnect_only_when_idle(self):
-        l.trader.process = SimpleNamespace(poll=lambda: 4)
-        l.trader.config = {}
-        with patch.object(l, "NativeTrader") as factory, patch.object(l, "password_for"), \
-                patch.object(l, "account_ready", True), patch.object(l, "events", []), \
-                patch.object(l, "query_ms", {}):
-            l.journal["1"] = {"status": "sent"}
-            self.assertFalse(l.reconnect())
-            l.journal.clear()
-            l.account["orders"] = [["", "", "", "", "3"]]
-            self.assertFalse(l.reconnect())
-            factory.assert_not_called()
-            l.account.clear()
-            self.assertTrue(l.reconnect())
+    def test_session_change_requires_fresh_snapshot(self):
+        with patch.object(l,"account_ready",True),patch.object(l,"events",[]),patch.object(l,"query_ms",{}):
+            candidate=SimpleNamespace(online=True)
+            l.account["orders"]=[["", "", "", "", "3"]]
+            l.journal["1"]={"status":"sent"}
+            l.install_session(candidate)
             self.assertFalse(l.account_ready)
-            factory.return_value.place_limit.assert_not_called()
+            self.assertFalse(l.account)
+            self.assertFalse(l.journal)
+            self.assertIs(l.trader,candidate)
 
 class FundsTest(unittest.TestCase):
     def test_priority_and_racing_cancel(self):
@@ -442,7 +436,7 @@ class OfflineTest(unittest.TestCase):
             l.connect_account()
             client=l.app.test_client()
             for in_session,expected in [(False,"closed"),(True,"error")]:
-                with patch.object(l,"silver_session",return_value=in_session):
+                with patch.object(l,"connection_window",return_value=in_session):
                     with client.get("/?practice=1") as response:
                         self.assertEqual(response.status_code,200)
                     state=client.get("/api/state").json

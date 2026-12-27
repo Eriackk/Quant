@@ -104,7 +104,7 @@ function renderPractice() {
       center = frozen.get(s) ?? (b.last||b.anchor);
     const view = historyByBook.get(s) ?? {
       last: b.last,
-      center,
+      center: undefined,
       trails: new Map(),
     };
     historyByBook.set(s, view);
@@ -130,14 +130,15 @@ function renderPractice() {
           ) * b.tick
         ).toFixed(8)
       : null;
-    const half = Math.max(5, Math.floor((levels.clientHeight / rowH - 1) / 2));
+    const half = Math.max(0, Math.floor((levels.clientHeight / rowH - 1) / 2));
     const bids = new Map(b.bid),
       asks = new Map(b.ask);
     const html = [];
-    for (let i = half; i >= -half; i--) {
-      const price = +(center + i * b.tick).toFixed(8);
-      if(price<=0)continue;
-      const disabled=live&&(stale||!accountReady||!quotesReady||!b.lower||price<b.lower||price>b.upper)?"disabled":"";
+    const range = priceWindow(b, center, b.tick, half);
+    view.half = half;
+    for (let i = 0; i < range.count; i++) {
+      const price = range.at(i);
+      const disabled=price===0||live&&(stale||!accountReady||!quotesReady||!b.lower||price<b.lower||price>b.upper)?"disabled":"";
       const order = open.find((o) => o.symbol === s && o.price === price);
       const trail = price === b.last ? null : view.trails.get(price);
       const fx = trail
@@ -149,11 +150,11 @@ function renderPractice() {
         : "";
       const basis = price === average;
       html.push(
-        `<div class="level${referencePrices.get(s)===price?" reference":""}${basis ? " basis" : ""}${price !== b.last ? "" : " last"}" data-price="${price}">${order?.external?"<div>挂"+order.remaining+"</div>":order ? '<button class="working" data-ref="' + order.ref + '">' + (order.bucket ? "P" : "K") + order.remaining + "</button>" : basis ? `<div class="holding ${side==="多"?"long":"short"}" aria-label="${side}仓 ${holding.position} 手">${holding.position}<svg viewBox="0 0 10 14" aria-hidden="true"><path d="M5 13V2M1 6l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></div>` : "<div></div>"}<button ${disabled} data-side="buy" class="${bids.has(price) ? "bid" : ""}" title="买入 ${price}">${bids.get(price) || ""}</button><b ${fx}>${price}</b><button ${disabled} data-side="sell" class="${asks.has(price) ? "ask" : ""}" title="卖出 ${price}">${asks.get(price) || ""}</button><em class="${b.tape?.[0]?.[2]||""}">${price !== b.tape?.[0]?.[0] ? "" : b.tape[0][1]}</em></div>`,
+        `<div class="level${price===b.dayHigh?" day-high":""}${price===b.dayLow?" day-low":""}${referencePrices.get(s)===price?" reference":""}${basis ? " basis" : ""}${price !== b.last ? "" : " last"}" data-price="${price}">${order?.external?"<div>挂"+order.remaining+"</div>":order ? '<button class="working" data-ref="' + order.ref + '">' + (order.bucket ? "P" : "K") + order.remaining + "</button>" : basis ? `<div class="holding ${side==="多"?"long":"short"}" aria-label="${side}仓 ${holding.position} 手">${holding.position}<svg viewBox="0 0 10 14" aria-hidden="true"><path d="M5 13V2M1 6l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></div>` : "<div></div>"}<button ${disabled} data-side="buy" class="${bids.has(price) ? "bid" : ""}" title="买入 ${price}">${bids.get(price) || ""}</button><b ${fx}>${price}</b><button ${disabled} data-side="sell" class="${asks.has(price) ? "ask" : ""}" title="卖出 ${price}">${asks.get(price) || ""}</button><em class="${b.tape?.[0]?.[2]||""}">${price !== b.tape?.[0]?.[0] ? "" : b.tape[0][1]}</em></div>`,
       );
     }
     updateDepth(levels,html);
-    const shift = (view.center - center) / b.tick;
+    const shift = (view.center - range.center) / b.tick;
     if (shift && Math.abs(shift) < half && !reduce)
       levels.firstElementChild.animate(
         [
@@ -162,17 +163,17 @@ function renderPractice() {
         ],
         { duration: 185, easing: "cubic-bezier(.2,.7,.3,1)" },
       );
-    view.center = center;
+    view.center = range.center;
   }
   const f = practice.funds();
   if(live){
     const stale=pair.filter(s=>!isFresh(broker.books[s]));
-    $("linkState").textContent=(accountReady?"SimNow 已连接":"SimNow 未连接")+
+    $("linkState").textContent=("SimNow "+connectionLabel)+
       (!quotesReady?" · 天勤未就绪":stale.length?" · "+stale.join("、")+" 无新报价":" · 天勤行情");
   }
   syncSummary(f);
   setHTML($("cash"),
-    (live?'<div class="sim">SimNow<br>'+(accountReady?(fundsPending?"资金同步中":"模拟账户"):"未连接")+'</div>':'<div class="sim">本地模拟<br>练习账户</div>') +
+    (live?'<div class="sim">SimNow<br>'+(accountReady?(fundsPending?"资金同步中":"模拟账户"):connectionLabel)+'</div>':'<div class="sim">本地模拟<br>练习账户</div>') +
     [
       ["账户权益", f.balance],
       ["可用资金", f.available],
@@ -361,9 +362,9 @@ $("books").addEventListener(
     const s = el.dataset.symbol,
       b = practice.books[s];
     if(!b?.tick)return;
-    const anchor = frozen.get(s) ?? (b.last||b.anchor);
+    const anchor = historyByBook.get(s)?.center ?? (b.last||b.anchor);
     const next = anchor - Math.sign(e.deltaY) * 3 * b.tick;
-    frozen.set(s, +Math.max(b.lower, Math.min(b.upper, next)).toFixed(8));
+    frozen.set(s, priceWindow(b,next,b.tick,historyByBook.get(s)?.half??0).center);
     clearTimeout(followTimers.get(s));
     if (following)
       followTimers.set(

@@ -57,7 +57,7 @@ def start():
             if not ready and all(map(listening,ports)):
                 ready = True
                 print("Quant ready",flush=True)
-                if not offline:
+                if not offline and "--no-browser" not in sys.argv:
                     webbrowser.open("http://127.0.0.1:5353/")
             time.sleep(.4)
     except KeyboardInterrupt:

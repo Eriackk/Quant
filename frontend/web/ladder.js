@@ -251,14 +251,18 @@ function ladder(symbol,open){
   const scale=scaleFor(symbol)/100;
   const half=Math.max(4,Math.floor((height/(20*scale)-1)/2));
   const rowHeight=Math.floor(height*32/(2*half+1))/32;
-  const list = view.anchor ? Array.from({length:2*half+1},(_,i)=>snapPrice(symbol,view.anchor+(half-i)*tickFor(symbol))).filter(p=>p>0) : [];
+  const range = priceWindow(b,view.anchor||0,tickFor(symbol),half);
+  view.visibleCenter=range.center;
+  view.half=half;
+  const list = view.anchor ? Array.from({length:range.count},(_,i)=>range.at(i)) : [];
   const orders = open.filter(row=>row.symbol===symbol);
   const averages=positionPrices(symbol);
   const latest=b?.tape?.[0];
   const move=view.trails[0];
   const elapsed=move ? Date.now()-move.at : Infinity;
-  const sliding=elapsed<260 && Math.abs(move.from-move.to)<=half*tickFor(symbol);
-  const shift=sliding ? Math.max(-4,Math.min(4,(move.from-move.to)/tickFor(symbol))) : 0;
+  const slideDistance=elapsed<260 ? priceWindow(b,move.from,tickFor(symbol),half).center-range.center : 0;
+  const sliding=!!slideDistance && Math.abs(slideDistance)<=half*tickFor(symbol);
+  const shift=sliding ? Math.max(-4,Math.min(4,slideDistance/tickFor(symbol))) : 0;
   const slide=sliding ? ` class="sliding" style="--offset:${shift*rowHeight}px;animation-delay:-${elapsed}ms"` : "";
   const bid=b?.bid?.[0]?.[0], ask=b?.ask?.[0]?.[0];
   const located = inspected.get(symbol);
@@ -280,11 +284,11 @@ function ladder(symbol,open){
     const ghost=trail ? ` ghost ${trail.to>trail.from?"up":"down"}` : "";
     const spread=p>bid && p<ask ? " spread" : "";
     const current=latest?.[0]===p;
-    return `<tr class="${p===b.last?"last":""}${p===view.reference?" reference":""}${p===located?" located":""}">
+    return `<tr class="${p===b.dayHigh?" day-high":""}${p===b.dayLow?" day-low":""}${p===b.last?" last":""}${p===view.reference?" reference":""}${p===located?" located":""}">
       <td class="marks">${mark(p)}</td><td class="buy ${bids.has(p)?"volume":""}">${tradeButton("buy",p,bids.get(p))}</td><td class="price${spread}${ghost}" ${trail?`style="animation-delay:-${Date.now()-trail.at}ms"`:""}>${p}</td><td class="sell ${asks.has(p)?"volume":""}">${tradeButton("sell",p,asks.get(p))}</td><td class="now">${current?`<span class="latest ${latest[2]}" title="最新成交（手）">${latest[1]}</span>`:""}</td></tr>`;
   }
   function tradeButton(side, price, count) {
-    const enabled = state.connected && b?.lower > 0 && b.upper > b.lower &&
+    const enabled = price>0 && state.connected && b?.lower > 0 && b.upper > b.lower &&
       price >= b.lower && price <= b.upper;
     const matches=row=>row?.symbol===symbol && row.side===side && row.price===price;
     const order=orders.find(matches);
@@ -295,7 +299,7 @@ function ladder(symbol,open){
   }
   const frame=JSON.stringify([scale,following,paused,half,rowHeight,list.length]);
   const previous=ladderCache.get(symbol);
-  const signature=JSON.stringify([frame,b?.last,view.anchor,view.reference,b?.bid,b?.ask,b?.lower,b?.upper,
+  const signature=JSON.stringify([frame,b?.last,b?.dayHigh,b?.dayLow,view.anchor,view.reference,b?.bid,b?.ask,b?.lower,b?.upper,
     latest,view.trails,sliding,located,orders,averages,state.connected,pendingCells.get(symbol),
     failedCell?.symbol===symbol && Date.now()<failedCell.until ? failedCell : null]);
   if(previous && previous.label!==label){
@@ -311,7 +315,7 @@ function ladder(symbol,open){
   if(previous)showPnl(previous.node);
   if(previous?.signature===signature)return;
   const rows=list.map(level);
-  const delta=previous ? Math.round((view.anchor-previous.anchor)/tickFor(symbol)) : 0;
+  const delta=previous ? Math.round((range.center-previous.anchor)/tickFor(symbol)) : 0;
   if(previous && previous.frame===frame && Math.abs(delta)<list.length){
     const {node,body}=previous;
     if(delta>0){
@@ -332,7 +336,7 @@ function ladder(symbol,open){
         previous.animation=body.animate([{transform:`translateY(${shift*rowHeight}px)`},{transform:"translateY(0)"}],
           {duration:260,delay:-elapsed,easing:"cubic-bezier(.2,.65,.35,1)"});
     }
-    Object.assign(previous,{rows,signature,anchor:view.anchor,last:b?.last,move});
+    Object.assign(previous,{rows,signature,anchor:range.center,last:b?.last,move});
     return;
   }
   const html=`<article class="ladder${symbol===selectedSymbol?" selected":""}" data-ladder="${symbol}" style="--ladder-scale:${scale};--row-height:${rowHeight}px">
@@ -353,7 +357,7 @@ function ladder(symbol,open){
   else root.insertAdjacentHTML("beforeend",html);
   const node=root.querySelector(`[data-ladder="${symbol}"]`);
   showPnl(node);
-  ladderCache.set(symbol,{node,body:node.querySelector("tbody"),frame,rows,label,signature,anchor:view.anchor,last:b?.last,move});
+  ladderCache.set(symbol,{node,body:node.querySelector("tbody"),frame,rows,label,signature,anchor:range.center,last:b?.last,move});
 
 }
 
@@ -447,7 +451,8 @@ $("ladders").addEventListener("wheel", event => {
   if (!view?.anchor || !event.deltaY) return;
   event.preventDefault();
   view.idleAt = Date.now()+3000;
-  view.anchor = Math.max(tickFor(symbol),snapPrice(symbol,view.anchor - Math.sign(event.deltaY)*3*tickFor(symbol)));
+  const tick=tickFor(symbol);
+  view.anchor=priceWindow(state.books[symbol],(view.visibleCenter??view.anchor)-Math.sign(event.deltaY)*3*tick,tick,view.half??0).center;
   render();
 }, {passive:false});
 function selectSymbol(symbol) {
@@ -669,3 +674,4 @@ if(practice){
   render();
   connect();
 }
+

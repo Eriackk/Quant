@@ -28,6 +28,7 @@ from api.workspace import workspace, load_calendar
 from market.chart_feed import ChartFeed
 from flask import redirect
 from market.silver_hours import silver_session
+from market.sessions import active, connection_window as all_sessions
 sys.path.insert(0, str(HERE.parent))
 from core.tick_normalizer import infer_side
 
@@ -80,6 +81,7 @@ def valid_tick(symbol,price):
 account = {}
 account_ready = False
 market = "connecting"
+configured_user = None
 connection_phase = "connecting"
 trader = None
 trade_lock = Lock()
@@ -351,35 +353,22 @@ def read_positions(background=False, timing=None, symbol=None):
             positions_idle.set()
 
 
-def reconnect():
-    global trader, account, account_ready
-    with ExitStack() as locks:
-        for lock in list(order_locks.values()):
-            locks.enter_context(lock)
-        locks.enter_context(trade_lock)
-        account_ready = False
-        track_changes()
-        if trader.process.poll() != 4 or any(
-                row["status"] not in {"0", "2", "4", "5", "reject"}
-                for row in journal.values()):
-            return False
-        if any(row[4] not in {"0", "2", "4", "5"} for row in account.get("orders", [])):
-            return False
-        replacement = NativeTrader(trader.config, timed_events=True)
-        try:
-            replacement.login(password_for(trader.config))
-            replacement.confirm_settlement()
-        except (RuntimeError, TimeoutError, OSError, ValueError):
-            replacement.close()
-            return False
-        trader = replacement
-        # References are scoped to a CTP session. Reload history before enabling trading.
+def install_session(candidate):
+    """Serialize replacement with in-flight submissions. Never reuse session references."""
+    global trader,account,account_ready
+    with ExitStack() as stack:
+        for guard in list(order_locks.values()):
+            stack.enter_context(guard)
+        stack.enter_context(trade_lock)
+        account_ready=False
+        if trader:
+            track_changes()
+        account={}
         journal.clear()
         events.clear()
-        account = {}
         query_ms.clear()
         invalidate_positions()
-        return True
+        trader=candidate
 
 
 def read_funds():
@@ -395,18 +384,21 @@ def read_funds():
 def refresh_account():
     global account, account_ready, connection_phase
     history_due = {"orders": 0., "trades": 0.}
-    reconnects = []
+    failures = 0
     while True:
         if not trader.online:
             account_ready = False
             print("SimNow bridge exited", trader.process.poll(), flush=True)
-            reconnects = [t for t in reconnects if monotonic()-t < 600]
-            if len(reconnects) >= 3 or not (LOCAL/"simnow.dpapi").exists():
-                return
-            sleep(3)
-            if not reconnect():
-                return
-            reconnects.append(monotonic())
+            return
+        if not connection_window(datetime.now(TZ)):
+            if account_ready:
+                with trade_lock:
+                    account={}
+                    invalidate_positions()
+            account_ready=False
+            connection_phase="closed"
+            sleep(1)
+            continue
         try:
             account_changed.clear()
             for label in ("funds", "positions", "orders", "trades"):
@@ -429,6 +421,7 @@ def refresh_account():
                         history_due[label] = monotonic() + 30
                         if account_ready:
                             break
+            failures=0
             account_ready = len(account) == 4
             connection_phase = "ready" if account_ready else "syncing"
             # A report consumed by read_funds is already covered. Do not
@@ -444,6 +437,9 @@ def refresh_account():
             account_ready = False
             with trade_lock:
                 invalidate_positions()
+            failures+=1
+            if failures>=3:
+                return
             sleep(4)
 
 
@@ -508,7 +504,12 @@ def quote_worker():
                     if not stamp or not all(isfinite(v) and v>0 for v in (tick,multiple)):
                         continue
                     anchor=last or next((v for v in depth[:4:2] if v>0),prev)
-                    book=dict(status="quoted",stamp=stamp,last=last,valid_last=isfinite(q.last_price) and 0<=q.last_price<1e12,anchor=anchor,volume=volume,
+                    hours=getattr(q,"trading_time",None)
+                    sessions={k:list(getattr(hours,k,[])) for k in ("day","night")} if hours else None
+                    book=dict(status="quoted",hours=sessions,
+                        dayHigh=q.highest if isfinite(q.highest) and 0<q.highest<1e12 else None,
+                        dayLow=q.lowest if isfinite(q.lowest) and 0<q.lowest<1e12 else None,
+                        stamp=stamp,last=last,valid_last=isfinite(q.last_price) and 0<=q.last_price<1e12,anchor=anchor,volume=volume,
                         bid=[[p,n] for p,n in zip(depth[0::4],depth[1::4]) if p and n],
                         ask=[[p,n] for p,n in zip(depth[2::4],depth[3::4]) if p and n],
                         lower=lower,upper=upper,tick=tick,multiplier=multiple,exchange=exchange)
@@ -549,14 +550,41 @@ def classic():
     return app.send_static_file("index.html")
 
 
+def connection_window(now):
+    from strategies.engine import expiry_options as strategy
+    from api import workspace as calendar
+    groups=calendar.calendar_data or []
+    if not groups:
+        saved=[j["hours"] for j in list(strategy.jobs.values()) if j.get("hours") and
+               j["state"] in ("holding","manual","opening","closing")]
+        if saved:
+            return any(active(now,hours=h,lead=1) for h in saved)
+        return all_sessions(now)
+    relevant=set(strategy.enabled.copy())
+    relevant.update(strategy.product(j["series"]) for j in list(strategy.jobs.values())
+                    if j["state"] in ("opening","closing","holding","manual","review"))
+    with watch_lock:
+        watched=[s for s,t in watch_times.items() if monotonic()-t<90]
+    relevant.update(strategy.product(s.split("-")[0]) for s in watched)
+    if not relevant:
+        return all_sessions(now)
+    intervals=[g["hours"] for g in groups if g.get("hours") and
+               (strategy.product(g["series"]) in relevant or g["series"] in watched)]
+    for code in watched:
+        hours=books.get(code.split(".")[-1],{}).get("hours")
+        if hours:
+            intervals.append(hours)
+    if intervals:
+        return any(active(now,hours=h,lead=1) for h in intervals)
+    return all_sessions(now)
+
+
 def connection_state():
+    if not connection_window(datetime.now(TZ)):
+        return "closed"
     if trader and trader.online and account_ready:
         return "ready"
-    if not silver_session(datetime.now(TZ)):
-        return "closed"
-    if trader and trader.online:
-        return "syncing" if connection_phase != "error" else "error"
-    return "error" if connection_phase != "connecting" else "connecting"
+    return connection_phase
 
 
 @app.get("/api/state")
@@ -797,6 +825,9 @@ def submit(payload, received, checked, symbol, side, mode, price, lots, position
     try:
         if not trader or not trader.online or not account_ready:
             return jsonify(error="SimNow 账户尚未同步"), 409
+        hours=books.get(symbol,{}).get("hours")
+        if hours and not active(datetime.now(TZ),instruments.get(symbol,"")+".",hours):
+            return jsonify(error="该合约处于休市时段"),409
         error = quote_error(symbol, price)
         if error:
             return error
@@ -837,7 +868,7 @@ def cancel_order(ref):
     with trade_lock:
         track_changes()
         row = journal.get(ref)
-        if not trader or not trader.online or not row or row["status"] not in {"1","3"} or row.get("canceling"):
+        if not account_ready or not trader or not trader.online or not row or row["status"] not in {"1","3"} or row.get("canceling"):
             return jsonify(error="委托已结束或暂不可撤"), 409
         try:
             defer_background()
@@ -851,41 +882,81 @@ def cancel_order(ref):
 
 
 def connect_account(password=None):
-    """Keep initial login off the HTTP thread. Never discard unresolved orders."""
-    global trader, connection_phase, account_ready
+    """One retry owner. Resync all account tables before permitting submissions."""
+    global trader, connection_phase, account_ready, account
+    delay=3
+    last_state=None
+    def log_state(state):
+        nonlocal last_state
+        if state!=last_state:
+            last_state=state
+            try:
+                with (HERE.parent/"runtime/connections.log").open("a",encoding="utf8") as stream:
+                    print(datetime.now(TZ).isoformat(),state,file=stream)
+            except OSError:
+                pass
     while True:
-        candidate = None
         try:
-            cfg = json.loads((LOCAL/"simnow.json").read_text(encoding="utf-8-sig"))
-            candidate = NativeTrader(cfg, timed_events=True)
-            candidate.login(password or password_for(cfg))
-            candidate.confirm_settlement()
-        except (Exception, SystemExit) as exc:
-            connection_phase = "error"
-            print("SimNow login unavailable:", type(exc).__name__, flush=True)
-            if candidate:
+            cfg=json.loads((LOCAL/"simnow.json").read_text(encoding="utf-8-sig"))
+            if configured_user is not None and cfg.get("user")!=configured_user:
+                raise ValueError("Account changed; restart required")
+            while not connection_window(datetime.now(TZ)):
+                connection_phase="closed"
+                log_state("closed")
+                sleep(1)
+            connection_phase="connecting"
+            log_state("connecting")
+            candidate=NativeTrader(cfg,timed_events=True)
+            try:
+                candidate.login(password or password_for(cfg))
+                candidate.confirm_settlement()
+                install_session(candidate)
+                connection_phase="syncing"
+                log_state("syncing")
+                delay=3
+                refresh_account()
+            finally:
+                account_ready=False
                 candidate.close()
-            if isinstance(exc, (SystemExit, KeyError, ValueError, FileNotFoundError)) or (
-                    isinstance(exc, RuntimeError) and str(exc).startswith("Native CTP error ") and str(exc).strip() != "Native CTP error"):
+        except (SystemExit, KeyError, ValueError, FileNotFoundError):
+            connection_phase="error"
+            log_state("error")
+            return
+        except Exception as exc:
+            print("SimNow connection:",type(exc).__name__,flush=True)
+            if str(exc).startswith("Native CTP error ") and str(exc).split()[-1] in {"3","7","8","9","10","63"}:
+                connection_phase="error"
+                log_state("error")
                 return
-            sleep(30 if silver_session(datetime.now(TZ)) else 60)
-            continue
-        trader = candidate
-        connection_phase = "syncing"
-        try:
-            refresh_account()
-        finally:
-            account_ready = False
-            connection_phase = "error"
-        return
+        connection_phase="retry"
+        log_state("retry")
+        for _ in range(delay):
+            if not connection_window(datetime.now(TZ)):
+                break
+            sleep(1)
+        delay=min(30,delay*2)
+
+
+def market_loop():
+    while True:
+        quote_worker()
+        sleep(5)
 
 
 def main(password=None, open_browser=True):
     from strategies import engine
+    global configured_user
+    import hashlib
+    config=LOCAL/"simnow.json"
+    if config.exists():
+        uid=json.loads(config.read_text(encoding="utf-8-sig"))["user"]
+        configured_user=uid
+        namespace=hashlib.sha256(uid.encode()).hexdigest()[:20]
+        engine.expiry_options.ROOT=LOCAL/"expiry-jobs"/namespace
     engine.install(sys.modules[__name__])
     with make_server("127.0.0.1",5353,app,threaded=True) as http:
         try:
-            Thread(target=quote_worker,daemon=True).start()
+            Thread(target=market_loop,daemon=True).start()
             Thread(target=connect_account,args=(password,),daemon=True).start()
             if open_browser:
                 webbrowser.open(ORIGIN)

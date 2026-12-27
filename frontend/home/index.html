@@ -5,9 +5,9 @@
     content="width=device-width,initial-scale=1"
   /><title>Quant — 临期期权</title
   ><link rel="stylesheet" href="studio.css" />
-  <body>
+  <link rel="stylesheet" href="chart-loading.css?v=white2"><script src="chart-loading.js"></script><body>
     <script src="mode.js"></script>
-    <link rel="stylesheet" href="live.css">
+    <link rel="stylesheet" href="live.css"><link rel="stylesheet" href="/web/extremes.css">
     <span id="linkState" hidden></span>
     <dialog id="instrumentDialog"><form method="dialog"><strong>选择交易合约</strong><button>关闭</button></form>
     <input id="lookup" placeholder="品种名或代码，例如 ag"><div id="productList"></div>
@@ -438,20 +438,25 @@
   <button hidden id="simExit" onclick="go(0)">退出面板</button>
   <div id="simControls" hidden>
     <span id="simTime"></span>
-    <button id="advance">快进到开盘</button>
+    <button id="simDelay">模拟延迟连接</button>
+    <button id="advance">快进到开仓</button>
     <button id="playSim">播放行情</button>
     <select id="exercise" aria-label="模拟行情路径">
       <option value="">选择快放情景</option>
-      <option value="protect">盈利 10% 后回落</option>
+      <option value="disconnect">断线期间触发平仓</option>
+        <option value="break">休市待平仓</option>
+        <option value="overnight">跨日恢复监控</option>
+        <option value="protect">盈利 10% 后回落</option>
       <option value="back">盈利 30% 后回落</option>
       <option value="up">盈利 80%</option>
       <option value="down">亏损 50%</option>
       <option value="zero">单腿归零</option>
     </select>
+    <button id="simReconnect" hidden>模拟恢复连接</button>
     <button id="restartSim">重置模拟账户</button>
   </div>
 </section><iframe id="desk" title="Quant 图表工作台"></iframe>
 </div>
-<script src="picker.js"></script><script src="live.js"></script><script src="practice.js"></script><script src="position-pnl.js"></script><script src="trading.js"></script><script src="expand.js"></script><script src="studio.js"></script><script src="ag-sample.js"></script><script src="sim-bars.js"></script><script src="sandbox.js"></script><script src="expiry.js"></script><script>startWorkspace()</script>
+<script src="picker.js"></script><script src="live.js"></script><script src="practice.js"></script><script src="position-pnl.js"></script><script src="/web/price-window.js"></script><script src="trading.js"></script><script src="expand.js"></script><script src="studio.js"></script><script src="ag-sample.js"></script><script src="sim-bars.js"></script><script src="sandbox.js"></script><script src="expiry.js"></script><script>startWorkspace()</script>
   </body>
 </html>

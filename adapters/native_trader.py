@@ -133,6 +133,7 @@ class NativeTrader:
         try:
             self._write(f"{user} {password}")
             args, _ = self._wait(lambda tag, _: tag == "LOGIN")
+            self.trading_day = args[0]
             self.order_ref, self.front_id, self.session_id = map(int, args[1:4])
         except Exception:
             self.close()

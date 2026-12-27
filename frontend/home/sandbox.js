@@ -28,20 +28,21 @@ const simulation=(()=>{
     return response.json();
   }
   async function seed(g,at){
-    const main=mains.find(m=>m.code===productCode(g.series)&&m.exchange===g.series.split(".")[0])?.symbol||g.underlying;
+    const main=g.underlying;
     const read=()=>catalog("volume?symbol="+encodeURIComponent(g.series));
     const {quotes}=await read().catch(async()=>{
       await catalog("contracts?code="+encodeURIComponent(productCode(g.series)));
       return read();
     });
-    const underlying=quotes[g.underlying]?.price;
     const spot=quotes[main]?.price;
-    if(!(spot>0))throw Error("暂无主力期货报价");
-    const legs=["C","P"].map(kind=>g.options.filter(([s,k,x])=>{
-      const v=quotes[s]?.price;
-      return underlying>0&&k===kind&&(kind==="C"?x>underlying:x<underlying)&&v>10&&v<100;
-    }).sort(([a],[b])=>quotes[b].price-quotes[a].price)[0]?.[0]);
-    if(!legs.every(Boolean))legs.length=0;
+    if(!(spot>0))throw Error("暂无标的期货报价");
+    const legs=balancedLegs(g,quotes);
+    const waitReason=legs.length?"":pairReason(g,quotes);
+    const old=plans.get(g.series);
+    if(old&&!old.legs.length)old.waitReason=waitReason;
+    if(old?.state)return old;
+    if(old&&old.at===at&&old.legs.join()===legs.join()&&
+       [main,...legs].every(s=>old.tape.base[s]===quotes[s]?.price))return old;
     const symbols=[main,...legs];
     const {specs}=await catalog("specs?"+symbols.map(s=>"symbol="+encodeURIComponent(s)).join("&"));
     const ticks={},base={};
@@ -49,7 +50,7 @@ const simulation=(()=>{
       ticks[symbol]=specs[symbol].price_tick;
       base[symbol]=quotes[symbol].price;
     }
-    const plan={at,legs,stage:0,tape:{open:stamp(at||g.open_at||g.expiry+" 09:00"),main,
+    const plan={at,legs,waitReason,premiums:legs.map(s=>base[s]),stage:0,tape:{open:stamp(at||g.open_at||g.expiry+" 09:05"),main,
       version:++version,closed:[...closed],base,ticks,points:[]}};
     for(const leg of legs){
       const symbol=shortCode(leg);
@@ -62,8 +63,10 @@ const simulation=(()=>{
   }
   async function prepare(g,force=false){
     const old=plans.get(g.series),at=nextMorning(g);
-    if(old&&(old.state||(!force&&old.at===at)))return old;
-    if(!loading.has(g.series))loading.set(g.series,seed(g,at).finally(()=>loading.delete(g.series)));
+    if(old?.state||(!force&&old&&(old.waiting||
+       (old.at===at&&performance.now()-old.checkedAt<2000))))return old;
+    if(force&&loading.has(g.series))await loading.get(g.series);
+    if(!loading.has(g.series))loading.set(g.series,seed(g,at).then(p=>{p.checkedAt=performance.now();return p}).finally(()=>loading.delete(g.series)));
     return loading.get(g.series);
   }
   function point(p,prices,ts){
@@ -71,14 +74,21 @@ const simulation=(()=>{
     const values={[p.tape.main]:+(p.tape.base[p.tape.main]*source[3]/replayDay[0][3]).toFixed(3)};
     p.legs.forEach((s,i)=>{
       const book=practice.books[shortCode(s)];
-      book.last=prices[i];practice.quote(shortCode(s),0);
+      book.last=prices[i];practice.quote(shortCode(s),0,time(ts).slice(0,10));
       book.last=prices[i];book.stamp=time(ts);
       values[s]=prices[i];
     });
     p.tape.points.push({ts,values});p.tape.version=++version;
     for(const row of practice.orders)if(row.status==="3"&&p.legs.map(shortCode).includes(row.symbol))practice.match(row);
   }
+  function matches(p){
+    const legs=p.legs.map(shortCode);
+    const rows=practice.positions.filter(r=>legs.includes(r.symbol)&&r.position);
+    return rows.length===2 && legs.every(s=>rows.some(r=>r.symbol===s&&r.direction==="3"&&r.position===1&&!r.frozen))
+      && !practice.orders.some(r=>legs.includes(r.symbol)&&r.status==="3");
+  }
   function execute(p,open,ts){
+    if(!open&&!matches(p)){p.state="review";p.note="持仓与原策略不一致，无法平仓";return}
     const fills=[];
     for(const s of p.legs){
       const symbol=shortCode(s),book=practice.books[symbol];
@@ -103,7 +113,11 @@ const simulation=(()=>{
     p.pct=0;
   }
   function queueScenario(p,name){
-    const paths={protect:[12,1],back:[32,-1],up:[81],down:[-51],zero:[null]};
+    if(["disconnect","break","overnight"].includes(name)){
+      p.disconnected=name;
+      p.note=name==="break"?"模拟收盘前行情":name==="overnight"?"模拟跨日 · 保留风控阶段":"模拟断线 · 继续监控";
+    }
+    const paths={disconnect:[32,-1],break:[12,1],overnight:[32],protect:[12,1],back:[32,-1],up:[81],down:[-51],zero:[null]};
     const targets=paths[name];
     if(!targets)return;
     const left=replayDay.length-p.tape.points.length;
@@ -131,7 +145,8 @@ const simulation=(()=>{
   function move(p){
     const index=p.tape.points.length;
     if(index>=replayDay.length){p.playing=false;return}
-    const ts=p.tape.open+minuteOffset(index);
+    const elapsed=p.tape.points.length-(p.dayStart||0);
+    const ts=p.tape.open+minuteOffset(elapsed+5)-300;
     let prices=p.path?.length?p.path.shift():p.legs.map((s,i)=>
       +(p.tape.base[s]*replayDay[index][i+5]/replayDay[0][i+5]).toFixed(1));
     prices=prices.map((price,i)=>{
@@ -139,12 +154,18 @@ const simulation=(()=>{
       return price===0?0:+(Math.max(1,Math.round(price/tick))*tick).toFixed(6);
     });
     point(p,prices,ts);
-    if(p.state!=="holding")return;
+    if(!["holding","manual"].includes(p.state))return;
     const pct=p.pct=+(100*(1-(prices[0]+prices[1])/p.entry.price)).toFixed(5);
     p.stage=Math.max(p.stage,pct>=30?2:pct>=10?1:0);
-    p.reason=prices.includes(0)?"单腿归零":pct>=80?"止盈":pct<=-50?"止损":
+    p.reason ||= prices.includes(0)?"单腿归零":pct>=80?"止盈":pct<=-50?"止损":
       p.stage&&pct<=(p.stage===1?2:0)?"阶段回撤":"";
-    if(p.reason){p.path=[];p.playing=false;execute(p,false,ts)}
+    if(p.disconnected==="overnight"&&!p.path.length){p.playing=false;p.note="休市等待 · 已保存阶段"}
+    if(p.reason){
+      p.path=[];p.playing=false;
+      if(p.disconnected||p.state==="manual"){
+        p.note=p.state==="manual"?"人工接管 · 已触发平仓":p.disconnected==="break"?"休市等待 · 待平仓":"断线等待 · 待平仓";
+      }else execute(p,false,ts)
+    }
   }
   function redraw(){
     if(!current?.series)return;
@@ -157,12 +178,53 @@ const simulation=(()=>{
     $("simExit").hidden=false;
     $("simExit").onclick=()=> $("toggleMode").click();
     $("simExit").textContent="退出模拟数据";
-    $("playSim").disabled=p.state!=="holding";
+    const canPlay=["holding","manual"].includes(p.state)&&!p.reason;
+    $("simReconnect").hidden=!p.disconnected;
+    $("simReconnect").disabled=!!p.playing;
+    $("simReconnect").textContent=p.disconnected==="overnight"?"次日恢复":p.disconnected==="break"?"恢复交易":"模拟重连";
+    $("simReconnect").onclick=()=>{
+      if(p.disconnected==="overnight"){
+        p.dayStart=p.tape.points.length;
+        do{p.tape.open+=86400}while(closed.has(time(p.tape.open).slice(0,10))||[0,6].includes(new Date((p.tape.open+28800)*1000).getUTCDay()));
+      }
+      const nextDay=p.disconnected==="overnight";
+      p.disconnected=null;
+      if(nextDay&&!p.reason){
+        point(p,p.legs.map(s=>p.tape.points.at(-1).values[s]),p.tape.open);
+      }
+      p.note="已恢复";
+      if(p.reason&&p.state==="holding")execute(p,false,p.tape.points.at(-1).ts);
+      redraw();
+    };
+    $("playSim").disabled=!canPlay||!!p.disconnected;
     $("playSim").textContent=p.playing?"暂停行情":p.path?.length?"继续快放":"播放行情";
     $("playSim").disabled ||= p.tape.points.length>=replayDay.length;
     $("playSim").onclick=()=>{p.playing=!p.playing;redraw()};
-    $("simTime").textContent=(p.playing&&p.path?.length?"快放 · ":"模拟时钟 · ")+time(p.tape.points.at(-1)?.ts??p.tape.open-60).slice(5,16);
-    $("advance").disabled=plan.state!=="armed"||p.legs.length!==2;
+    $("simTime").textContent=(p.playing&&p.path?.length?"快放 · ":"模拟时钟 · ")+time(p.waiting?p.waitAt??p.tape.open-300:p.tape.points.at(-1)?.ts??p.tape.open-60).slice(5,16);
+    $("simDelay").hidden=plan.state!=="armed";
+    $("simDelay").disabled=!!p.waiting||p.legs.length!==2;
+    $("simDelay").onclick=()=>{
+      if(p.waiting)return;
+      p.waiting=true;
+      let seconds=0;
+      const timer=setInterval(()=>{
+        if(plans.get(g.series)!==p||state(g)!=="armed"){clearInterval(timer);p.waiting=false;return}
+        p.note=seconds<4?"模拟账户等待连接":"模拟账户已同步";
+        p.waitAt=p.tape.open-(5-seconds)*60;
+        if(++seconds===6){
+          clearInterval(timer);
+          prepare(g,true).then(fresh=>{
+            p.waiting=false;fresh.note="";
+            if(state(g)==="armed")advance(g,fresh);
+            if(current===g)redraw();
+          }).catch(e=>{p.waiting=false;report(e.message)});
+          return;
+        }
+        if(current===g)redraw()
+      },800);
+      redraw();
+    };
+    $("advance").disabled=!!p.waiting||plan.state!=="armed"||p.legs.length!==2;
     $("advance").onclick=async()=>{
       $("advance").disabled=true;
       try{
@@ -170,7 +232,7 @@ const simulation=(()=>{
         if(current===g&&prepared){advance(g,fresh);redraw()}
       }catch(e){report(e.message);$("advance").disabled=false}
     };
-    $("exercise").disabled=p.state!=="holding";
+    $("exercise").disabled=!canPlay||!!p.disconnected;
     $("exercise").onchange=e=>{
       queueScenario(p,e.target.value);
       e.target.value="";
@@ -190,13 +252,17 @@ const simulation=(()=>{
     if(url.pathname!=="/expiry-plan")throw Error("模拟模式不访问交易服务");
     const g=chains.find(c=>c.series===q.get("series"));
     if(!g)throw Error("未找到真实到期月份");
-    const main=mains.find(m=>m.code===productCode(g.series)&&m.exchange===g.series.split(".")[0]);
-    g.main=main?.symbol||g.underlying;
     if(data){
       const p=plans.get(g.series);
-      if(data.action==="takeover"&&p){p.playing=false;p.state="review";p.note="已人工接管"}
+      if(data.action==="takeover"&&p&&p.state==="holding"){p.state="manual";p.note="已人工接管"}
+      else if(data.action==="resume"){
+        if(!p||p.state!=="manual"||p.disconnected||!matches(p))throw Error("持仓不一致或账户未连接，无法恢复");
+        p.state="holding";p.note="";
+        if(p.reason)execute(p,false,p.tape.points.at(-1).ts)
+      }
       else if(data.action==="arm")enabled.add(code(g));
-      else enabled.delete(code(g));
+      else if(data.action==="stop")enabled.delete(code(g));
+      else throw Error("状态已变化，请刷新");
       localStorage.setItem(key,JSON.stringify([...enabled]));
     }
     if(q.has("brief"))return {enabled:on(g)};
@@ -210,7 +276,7 @@ const simulation=(()=>{
     await loadCalendar();
     setInterval(()=>{
       for(const p of plans.values()){
-        if(!p.playing||p.state!=="holding")continue;
+        if(!p.playing||!["holding","manual"].includes(p.state))continue;
         const fast=!!p.path?.length;
         if(!fast&&performance.now()-(p.lastTick??0)<950)continue;
         p.lastTick=performance.now();

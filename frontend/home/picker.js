@@ -18,7 +18,7 @@ function setupPicker(){
       mains=(await api("catalog/products")).items;
       search();
       if(chains.length&&!prepared)calendar(day);
-    }catch{list.textContent="品种目录未连接，请检查 5351 服务";}
+    }catch{list.textContent="品种目录未连接，请检查 5351 服务";if(!mains.length)setTimeout(load,4000);}
   }
   $("lookup").oninput=search;
   if($("instruments"))$("instruments").onclick=()=>{

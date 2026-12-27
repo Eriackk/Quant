@@ -267,9 +267,13 @@ function seriesProgress(chart,id,key,symbol){
 async function refresh(p){
   if(p.dead||p.el.hidden||p.replay)return;
   if(p.config?.mergeLayers?.length)refreshMergeLayers(p);
+  if(window.chartLoading && page?.id==="expiry" && p===panels[0])
+    window.chartLoading(p.canvas,!p.symbol?"暂无对应标的合约":!p.bars.length?"正在加载 K 线":null);
+  if(window.syncPairWait)queueMicrotask(window.syncPairWait);
   if(!p.symbol){if(p.seriesProgressNode)p.seriesProgressNode.box.hidden=true;return}
   const symbol=p.symbol,period=periodOf(p),id=++p.request,days=Number(p.el.querySelector('.days').value)||3,dates=p.config?.otmDates,key=seriesKey(symbol,period,days,dates);
   function show(entry){
+    if(p.canvas?.quantLoader)window.chartLoading(p.canvas,null);
     p.allBars=entry.bars;p.bars=applyHistoryRange(p,entry.bars);p.priceTick=entry.quote?.price_tick ?? p.priceTick;p.quote=entry.quote;p.dataNote=entry.note||'';
     if(p.restoreRange && p.bars.length){
       const {first,last}=p.restoreRange;
@@ -291,8 +295,8 @@ async function refresh(p){
     const entry=await readSeries(symbol,period,days,()=>!p.dead&&!p.el.hidden&&!p.replay&&p.request===id,dates,progress.source);
     if(id!==p.request||p.dead||p.replay)return;
     p.quoteFailed=false;show(entry);progress.finish(entry);refreshOverlayPeriods(p);
-  }catch(e){if(id===p.request){p.quoteFailed=true;mark(p);progress.fail(e)}}
-  finally{if(id===p.request){p.loading=false;if(p.config?.mergeLayers?.length)p.schedule()}}
+  }catch(e){if(id===p.request){if(p.canvas?.quantLoader)window.chartLoading(p.canvas,null);p.quoteFailed=true;mark(p);progress.fail(e)}}
+  finally{if(id===p.request){window.syncPairWait?.();p.loading=false;if(p.config?.mergeLayers?.length)p.schedule()}}
 }
 const storage=location.pathname.endsWith('/baseline/desk.html') && new URLSearchParams(location.search).has('fixed')?'quant-expiry-v1':'structure-reminder-v1';
 function newConfig(name){

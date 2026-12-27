@@ -76,28 +76,49 @@ document.addEventListener(
 document.addEventListener("pointerdown",()=>parent.postMessage("desk-pointer","*"),true);
 const fixed=new URLSearchParams(location.search).has("fixed");
 let tradeMarks=[],fixedKey="",lastTapeVersion;
+let waitingPair=false;
+function updatePairWait(){
+  const [upper,lower]=panels;
+  const empty=page?.id==="expiry"&&panels.length===2&&lower?.canvas&&!lower.symbol&&chartMode(lower)==="otm";
+  const show=empty&&waitingPair&&upper.bars?.length&&!upper.canvas?.hasAttribute("aria-busy")&&!upper.quoteFailed;
+  for(const panel of panels){
+    if(!panel.el)continue;
+    const hide=panel===lower&&!!empty;
+    panel.el.classList.toggle("pair-empty",hide);
+    panel.badge?.classList.toggle("pair-empty-label",hide);
+    if(show&&panel===lower){
+      window.chartLoading(panel.canvas,waitingPair);
+      panel.canvas.quantLoader.classList.add("pair-wait");
+    }else if(panel.canvas?.quantLoader?.classList.contains("pair-wait")){
+      panel.canvas.quantLoader.classList.remove("pair-wait");
+      window.chartLoading(panel.canvas,null);
+    }
+  }
+}
 function fixedPair({contract:g,period}){
   if(!fixed||(simulated&&!g.tape))return;
+  waitingPair=g.waitingPair&&!g.legs.length?(g.waitReason||"正在匹配虚值组合"):"";
+  queueMicrotask(updatePairWait);
   tradeMarks=[g.entry,g.exit];
   if(simulated&&g.tape){
     window.quantSimulation=true;
     demoMarket.tape=g.tape;
-    demoMarket.selection={symbol:g.main,day:1};
-    const [exchange,contract]=g.main.split(".");
+    demoMarket.selection={symbol:g.underlying,day:1};
+    const [exchange,contract]=g.underlying.split(".");
     const code=contract.match(/^[A-Za-z]+/)[0];
-    const main={symbol:g.main,exchange,code,name:g.title,kind:"future"};
+    const main={symbol:g.underlying,exchange,code,name:g.title,kind:"future"};
     demoMarket.mains=[main];
     demoMarket.items=[main,...g.legs.map(symbol=>{
       const leg=DerivedSeries.parse(DerivedSeries.encode("otm",[symbol],true)).options[0];
       return {...main,symbol,kind:"option",underlying:leg.underlying,option_type:leg.side,strike:leg.strike};
     })];
     productNames={};
-    for(const s of [g.main,...g.legs].filter(Boolean)){
+    for(const s of [g.underlying,...g.legs].filter(Boolean)){
       const [exchange,code]=s.split(".");
       (productNames[exchange]??={})[code.match(/^[A-Za-z]+/)[0]]=g.title;
     }
   }
-  const key=[g.main,...g.legs,period].join("/");
+  const key=[g.underlying,...g.legs,period].join("/");
   const changed=simulated&&lastTapeVersion!==g.tape?.version;
   lastTapeVersion=g.tape?.version;
   if(key===fixedKey){
@@ -108,7 +129,7 @@ function fixedPair({contract:g,period}){
   const entering=!fixedKey;
   fixedKey=key;
   if(simulated)seriesCache.clear();
-  const charts=[{symbol:g.main||"",mode:"kline"},{mode:"otm",symbol:g.legs.length===2?
+  const charts=[{symbol:g.underlying||"",mode:"kline"},{mode:"otm",symbol:g.legs.length===2?
     DerivedSeries.encode("otm",g.legs,true,true):""}].map(c=>({...c,period:String(period||300),lines:[],ignored:[],view:{fit:true,offset:0,autoY:true,yBounds:null,yScale:1,yShift:0}}));
   const next={...newConfig(g.title),id:"expiry",layout:"free",mode:"mix",days:"7",
     tree:{axis:"column",a:0,b:1},charts};
@@ -124,6 +145,8 @@ function fixedPair({contract:g,period}){
 
 }
 if(fixed){
+  window.syncPairWait=updatePairWait;
+  document.addEventListener("sr-page",()=>queueMicrotask(updatePairWait));
   window.isExpiryPair=()=>page?.id==="expiry"&&panels.length===2&&
     panels[1].symbol?.startsWith("@otm:")&&periodOf(panels[0])===periodOf(panels[1]);
   document.addEventListener("sr-page",()=>{
