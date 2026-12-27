@@ -35,10 +35,17 @@ def listening(port):
         sock.settimeout(.25)
         return sock.connect_ex(("127.0.0.1",port)) == 0
 
+def acquire_lock(lock):
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
 def start():
-    import msvcrt
     lock = (RUN / "instance.lock").open("a+b")
-    msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+    acquire_lock(lock)
     offline = "--offline" in sys.argv
     ports = list(SERVICES)
     for port in ports:
