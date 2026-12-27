@@ -31,6 +31,10 @@ void sent(int rc) {
     _exit(2);
   }
 }
+void query_sent(int id, int rc) {
+  if (rc)
+    printf("BUSY %d %d\n", id, rc);
+}
 #ifdef QUANT_WINDOWS
 void order_error(long ref, Err *e) {
   if (e && e->ErrorID)
@@ -136,8 +140,9 @@ struct Trader : CThostFtdcTraderSpi {
       printf("DONE %d\n", n);                                                  \
   }
   RESPONSE(QryTradingAccount, TradingAccount,
-           printf("A %.2f %.2f %.2f %.2f %.2f\n", r->Balance, r->Available,
-                  r->CurrMargin, r->PositionProfit, r->CloseProfit))
+           printf("A %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", r->Balance,
+                  r->Available, r->CurrMargin, r->PositionProfit,
+                  r->CloseProfit, r->FrozenMargin, r->FrozenCommission))
   RESPONSE(QrySettlementInfoConfirm, SettlementInfoConfirm,
            printf("S %.8s\n", r->ConfirmDate))
   RESPONSE(SettlementInfoConfirm, SettlementInfoConfirm,
@@ -151,10 +156,11 @@ struct Trader : CThostFtdcTraderSpi {
                   r->AskPrice1, r->BidVolume1, r->AskVolume1, r->UpdateTime))
   RESPONSE(QryInvestorPosition, InvestorPosition,
            if (r->Position)
-             printf("POS %s %s %c %c %d %d %d %c\n", r->InstrumentID,
+             printf("POS %s %s %c %c %d %d %d %c %.12g\n", r->InstrumentID,
                     r->ExchangeID, r->PosiDirection, r->HedgeFlag,
-                    r->Position, r->TodayPosition, r->LongFrozen + r->ShortFrozen,
-                    r->PositionDate))
+                    r->Position, r->TodayPosition,
+                    r->LongFrozen + r->ShortFrozen, r->PositionDate,
+                    r->OpenCost))
 #else
   RESPONSE(QryInvestorPosition, InvestorPosition,
            if (r->Position)
@@ -220,14 +226,14 @@ struct Trader : CThostFtdcTraderSpi {
     case 'A': {
       auto a = account<CThostFtdcQryTradingAccountField>();
       strcpy(a.CurrencyID, "CNY");
-      sent(api->ReqQryTradingAccount(&a, id));
+      query_sent(id, api->ReqQryTradingAccount(&a, id));
       break;
     }
 #define QUERY(k, name)                                                         \
   case k: {                                                                    \
     auto a = account<CThostFtdcQry##name##Field>();                            \
                                                                                \
-    sent(api->ReqQry##name(&a, id));                                           \
+    query_sent(id, api->ReqQry##name(&a, id));                                 \
     break;                                                                     \
   }
       QUERY('P', InvestorPosition)
