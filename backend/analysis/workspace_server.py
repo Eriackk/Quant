@@ -137,6 +137,7 @@ def scan_trends():
             return
         if task.cancelled() or task.exception() is not None:
             del state['series'][symbol]
+            return
         serial = task.result()
         if not api.is_serial_ready(serial):
             return
