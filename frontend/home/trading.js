@@ -435,7 +435,7 @@ function soundReports() {
   if (!audio || muted) return;
   // Match the loudest 50 ms of each report to the button click.
   const level={working:.2224,filled:.2835,canceled:.2675}
-  audio.volume = .225 * .0676 / level[event.kind];
+  audio.volume = .9 * .0676 / level[event.kind];
   audio.playbackRate=1.05;
   audio.currentTime = 0;
   audio.play().catch(() => {});

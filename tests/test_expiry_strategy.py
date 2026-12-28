@@ -24,6 +24,23 @@ class StrategyTests(TestCase):
         self.assertEqual(strategy.schedule(GROUP),AT)
         self.assertEqual(strategy.schedule(dict(GROUP,expiry="2026-10-12")),"2026-09-30 09:05")
 
+    def test_ma_night_override_requires_manual_switch(self):
+        group=dict(series="CZCE.MA702",expiry="2027-01-13")
+        strategy.workspace.calendar_data=[group]
+        now=datetime.fromisoformat("2026-12-28T21:05:04+08:00")
+        self.assertEqual(strategy.next_open(group,now),"2026-12-28 21:05")
+        self.assertEqual(strategy.next_open(group,now.replace(minute=6)),"2027-01-08 09:05")
+        self.assertEqual(strategy.next_open(dict(group,series="CZCE.FG702"),now),"2027-01-08 09:05")
+        with patch.object(strategy,"Thread") as worker:
+            strategy.scan(self.engine,now)
+            self.assertFalse(strategy.jobs)
+            strategy.enabled.add("CZCE.MA")
+            strategy.scan(self.engine,now.replace(minute=4))
+            self.assertFalse(strategy.jobs)
+            strategy.scan(self.engine,now)
+            strategy.scan(self.engine,now)
+            worker.return_value.start.assert_called_once()
+
     def test_selection(self):
         q={s:{"price":v} for s,v in zip([FUT,C,P,FUT+"C8000",FUT+"C8500",FUT+"P7900",FUT+"P8000"],
                                        [8200,90,80,99,100,10,70])}
@@ -53,6 +70,7 @@ class StrategyTests(TestCase):
         self.account={}
         self.engine=SimpleNamespace(app=Flask(__name__),trade_lock=Lock(),track_changes=lambda:None,
             subscribe_codes=lambda codes:[],account_ready=True,trader=SimpleNamespace(online=True),
+            query=lambda label:{"CZCE"},
             quote_error=lambda *args:None, valid_tick=lambda *args:True, live_account=lambda:self.account,
             journal={},place_order=self.place,books={s.split(".")[1]:dict(stamp=AT+":02",last=55,
             valid_last=True,bid=[[54,1]],ask=[[56,1]]) for s in (C,P)})
@@ -107,7 +125,7 @@ class StrategyTests(TestCase):
                                json={"action":action})
         self.assertEqual(post("arm").json["state"],"armed")
         self.assertEqual(post("arm").status_code,409)
-        worker.return_value.start.assert_called_once()
+        self.assertEqual([c.kwargs["target"].__name__ for c in worker.call_args_list], ["monitor", "check"])
         self.assertEqual(post("stop").json["state"],"off")
         self.assertFalse(self.sent)
 
@@ -153,8 +171,109 @@ class StrategyTests(TestCase):
         self.assertFalse(strategy.enabled)
         self.assertFalse(strategy.jobs)
 
+    def test_other_strikes_do_not_block_opening(self):
+        self.account["positions"]=[dict(symbol="PX702C8500",position=1)]
+        self.account["orders"]=[["PX702P7900",None,None,None,"3"]]
+        self.engine.journal["old"]=dict(symbol="PX702P8000",status="sent")
+        strategy.step(self.job,self.engine)
+        self.assertEqual([r["symbol"] for r in self.sent],["PX702C8300","PX702P8100"])
+
+    def test_selected_call_pending_blocks_pair(self):
+        self.account["orders"]=[["PX702C8300",None,None,None,"3"]]
+        strategy.step(self.job,self.engine)
+        self.assertFalse(self.sent)
+        self.assertEqual(self.job["state"],"review")
+
+    def test_missing_put_blocks_both_before_submission(self):
+        self.engine.query=lambda label: {"CZCE"} if label=="instrument:PX702C8300" else set()
+        strategy.step(self.job,self.engine)
+        self.assertFalse(self.sent)
+        self.assertEqual(self.job["state"],"done")
+        self.assertIn("PX702P8100",self.job["note"])
+
     def test_conflict(self):
         self.account["positions"]=[dict(symbol="PX702P8100",position=1)]
         strategy.step(self.job,self.engine)
         self.assertFalse(self.sent)
         self.assertEqual(self.job["state"],"review")
+
+    def test_single_night_window(self):
+        hours={"night":[["21:00","23:00"]]}
+        strategy.workspace.calendar_data=[dict(GROUP,hours=hours)]
+        self.job.update(once=True,at="2026-12-21 21:05")
+        strategy.jobs[FUT]=self.job
+        self.engine.trader.config={"user":"demo"}
+        strategy.jobs["old"]=dict(state="review",series="CZCE.PX703")
+        self.account.update(positions=[],orders=[],trades=[])
+        calls=[]
+        def query(label):
+            calls.append(label)
+            return {"CZCE"}
+        self.engine.query=query
+        for b in self.engine.books.values():
+            b.update(hours=hours,stamp="2026-12-21 21:05:02")
+        self.clock.now.return_value=datetime.fromisoformat("2026-12-21T21:04:59+08:00")
+        strategy.step(self.job,self.engine)
+        self.assertFalse(self.sent)
+        self.clock.now.return_value=datetime.fromisoformat("2026-12-21T21:05:04+08:00")
+        self.account["positions"]=[dict(symbol="A",position=1)]
+        strategy.step(self.job,self.engine)
+        self.assertFalse(self.sent)
+        strategy.jobs["old"]["series"]="CZCE.MA702"
+        strategy.step(self.job,self.engine)
+        self.assertEqual(calls,["instrument:PX702","instrument:PX702C8300","instrument:PX702P8100"])
+        self.assertEqual(len(self.sent),2)
+        self.assertFalse(strategy.enabled)
+        self.assertEqual(strategy.jobs["old"]["state"],"review")
+
+    def test_ma_night_ignores_px_review_only_across_products(self):
+        job=dict(series="CZCE.MA702",state="armed")
+        for state in ("review","opening","closing","holding"):
+            other=dict(series="CZCE.PX702",state=state,reason="止损")
+            self.assertFalse(strategy.blocks_opening(other,job))
+            self.assertTrue(strategy.blocks_opening(dict(other,series="CZCE.MA703"),job))
+
+    def test_night_test_never_catches_up(self):
+        self.job.update(once=True,at="2026-12-21 21:05")
+        self.clock.now.return_value=datetime.fromisoformat("2026-12-21T21:06:00+08:00")
+        strategy.step(self.job,self.engine)
+        self.assertEqual(self.job["state"],"missed")
+        self.assertFalse(self.sent)
+        self.preview.assert_not_called()
+
+    def test_cancel_one_time_after_restart(self):
+        self.engine.ORIGIN="http://127.0.0.1:5353"
+        strategy.save(self.job,once=True,at="2026-12-22 21:05")
+        self.enterContext(patch.object(strategy,"Thread"))
+        strategy.install(self.engine)
+        client=self.engine.app.test_client()
+        url="/api/expiry-plan?brief=1&series="+FUT
+        self.assertTrue(client.get(url).json["enabled"])
+        response=client.post(url,base_url=self.engine.ORIGIN,headers={"Origin":self.engine.ORIGIN},json={"action":"stop"})
+        self.assertFalse(response.json["enabled"])
+        self.assertEqual(strategy.jobs[FUT]["state"],"off")
+
+    def test_support_messages(self):
+        self.assertIn("不支持此期权和期货",strategy.support_text(False,False))
+        self.assertIn("支持期货，但不支持此期权",strategy.support_text(True,False))
+        self.assertIn("支持此期货和期权",strategy.support_text(True,True))
+        self.assertNotIn("不支持",strategy.support_text(True,None))
+        self.engine.trader.online=False
+        self.assertIn("未连接",strategy.support_status(self.engine,GROUP,[C,P]))
+
+    def test_support_query_is_read_only_and_cached(self):
+        calls=[]
+        def query(label):
+            calls.append(label)
+            return {"CZCE"} if label=="instrument:PX702" else set()
+        self.engine.query=query
+        with patch.object(strategy,"Thread") as worker:
+            def run(*,target,args,daemon):
+                return SimpleNamespace(start=lambda:target(*args))
+            worker.side_effect=run
+            for _ in range(4):
+                result=strategy.support_status(self.engine,GROUP,[C,P])
+        self.assertEqual(len(calls),3)
+        self.assertIn("支持期货，但不支持此期权",result)
+        self.assertIn("PX702P8100",result)
+        self.assertFalse(self.sent)

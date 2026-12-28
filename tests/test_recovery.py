@@ -167,3 +167,81 @@ def test_retry_after_timeout():
             ladder.connect_account("fake")
             assert native.return_value.login.call_count==3
             native.return_value.confirm_settlement.assert_not_called()
+
+
+def review_case(t):
+    t.step()
+    t.account.update(positions=[],orders=[],trades=[])
+    for r in t.engine.journal.values():
+        r.update(status="reject",action="sell_open",filled=0,lots=1,fills=[])
+    t.step()
+    assert t.job["state"]=="review"
+
+
+def test_review_no_fill_after_restart(case):
+    review_case(case)
+    case.engine.journal.clear()
+    result=case.post("review")
+    assert result.json["state"]=="done"
+    assert len(case.sent)==2
+    assert case.post("review").status_code==409
+
+
+def test_review_pending_offline_and_unknown(case):
+    review_case(case)
+    case.engine.account_ready=False
+    assert case.post("review").json["state"]=="review"
+    case.engine.account_ready=True
+    case.account["orders"]=[["PX702C8300","1","2","3","3"]]
+    assert case.post("review").json["state"]=="review"
+    case.account["orders"]=[]
+    case.job.pop("confirmed_empty_refs")
+    case.engine.journal.clear()
+    assert case.post("review").json["state"]=="review"
+    assert len(case.sent)==2
+
+
+def test_review_partial_then_complete(case):
+    review_case(case)
+    case.job.pop("confirmed_empty_refs")
+    with patch.object(strategy,"Thread") as worker:
+        for i,r in enumerate(case.engine.journal.values()):
+            r.update(status="0",filled=1,fills=[dict(price=53,lots=1)])
+            case.account["positions"].append(dict(symbol=r["symbol"],direction="3",position=1,frozen=0))
+            assert case.post("review").json["state"]==("review" if i==0 else "holding")
+        assert case.job["entry"]["price"]==106
+        assert sum(call.kwargs["target"] is strategy.run for call in worker.call_args_list)==1
+        assert len(case.sent)==2
+
+
+def test_review_disconnected_session_label(case):
+    review_case(case)
+    case.engine.account_ready=False
+    case.job["hours"]=PX
+    for hour,label in [(16,"等待下一次开盘"),(21,"等待 SimNow 重连")]:
+        case.clock.now.return_value=case.clock.now.return_value.replace(hour=hour)
+        assert case.post("review").json["review_label"]==label
+
+
+@pytest.mark.parametrize("issue",["none","one_leg","position","trade","pending","unknown","expired"])
+def test_review_unavailable_pair(case,issue):
+    review_case(case)
+    case.job.pop("confirmed_empty_refs")
+    case.engine.journal.clear()
+    if issue=="position":
+        case.account["positions"]=[dict(symbol="PX702P8100",position=1)]
+    if issue=="trade":
+        case.account["trades"]=[["PX702P8100"]]
+    if issue=="pending":
+        case.account["orders"]=[["PX702P8100","1","2","3","3"]]
+    if issue=="expired":
+        case.clock.now.return_value=case.clock.now.return_value.replace(day=26)
+    case.engine.trader._support_cache={FUT:(True,float("inf")),
+        fixtures.C:(True if issue=="one_leg" else None if issue=="unknown" else False,float("inf")),
+        fixtures.P:(False,float("inf"))}
+    result=case.post("review").json
+    assert result["state"]==("done" if issue=="none" else "review")
+    if issue=="none":
+        assert result["review_label"]=="核对完成"
+        assert "不支持" in result["note"]
+    assert len(case.sent)==2

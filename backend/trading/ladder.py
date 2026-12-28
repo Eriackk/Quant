@@ -562,7 +562,7 @@ def connection_window(now):
         return all_sessions(now)
     relevant=set(strategy.enabled.copy())
     relevant.update(strategy.product(j["series"]) for j in list(strategy.jobs.values())
-                    if j["state"] in ("opening","closing","holding","manual","review"))
+                    if j["state"] in ("armed","opening","closing","holding","manual","review"))
     with watch_lock:
         watched=[s for s,t in watch_times.items() if monotonic()-t<90]
     relevant.update(strategy.product(s.split("-")[0]) for s in watched)

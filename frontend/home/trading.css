@@ -331,29 +331,39 @@
 #trading:after {
   display: none;
 }
-/* The same cross stays above both grids. Only the tracks change size. */
-#stage.desk-grid {
-  z-index:451;
-  pointer-events:none;
-  overflow:clip;
+#stage.morphing {
+  overflow: clip;
 }
-#stage.desk-grid > section > * {
-  opacity:var(--out) !important;
-  translate:0 calc((var(--out) - 1) * 28px);
+#stage.morphing .cross {
+  z-index: 5;
 }
-#stage.desk-grid > :is(.account,.menu) {--out:var(--head-out)}
-#stage.desk-grid .cross {z-index:2}
-#trading.desk-grid > :is(.tools,.wallet) {--in:var(--head-in)}
-#trading.desk-grid {
-  grid-template-columns:var(--x) minmax(0,1fr);
-  grid-template-rows:var(--y) minmax(0,1fr);
-  overflow:clip;
+#stage.morphing > section {
+  will-change: transform, opacity;
 }
-#trading.desk-grid > * {
-  opacity:var(--in);
-  translate:0 calc((1 - var(--in)) * 35px);
+#stage.morphing .left {
+  background: #151515;
 }
-#trading.desk-grid .book {flex-shrink:0}
+@media (min-width: 801px) {
+  #stage.morphing .cross:before,
+  #stage.morphing .cross:after {
+    content: "";
+    position: absolute;
+    background: #808080;
+    opacity: 0.48;
+  }
+  #stage.morphing .cross:before {
+    left: 50%;
+    top: -100vh;
+    width: 1px;
+    height: 200vh;
+  }
+  #stage.morphing .cross:after {
+    top: 50%;
+    left: -100vw;
+    width: 200vw;
+    height: 1px;
+  }
+}
 
 #ladderSettings {
   position: fixed;
@@ -535,7 +545,8 @@
 #strategy strong {font-size:15px}
 #strategy span {color:#bdbdbd}
 #strategy #phaseName {color:#85daba}
-#strategy #armPlan {background:#eee;color:#161616;padding:7px 12px;font-weight:bold}
+#strategy #armPlan, #strategy #reviewPlan {background:#eee;color:#161616;padding:7px 12px;font-weight:bold}
+#strategy #reviewPlan {background:#ffbd91}
 #strategy #armPlan:disabled {opacity:.45}
 #list .seriesList td,#list .seriesList th {text-align:left;width:auto}
 #list .seriesList td:last-child {text-align:right}

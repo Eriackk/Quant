@@ -423,7 +423,7 @@
       $("period").onchange=()=>served?loadChart():draw();
     </script>
 
-    <link rel="stylesheet" href="trading.css">
+    <link rel="stylesheet" href="trading.css?v=review3">
 <div id="trading">
 <div class="tools"><div><strong>Quant</strong><button onclick="leavePlan()">↑ 返回日历</button></div>
 <div><select id="auto" aria-label="开平模式"><option value="auto">自动开平</option><option value="open">开仓</option><option value="close">平仓</option></select><button id="center" class="on" aria-pressed="true">跟随</button><button id="silence">音效开</button></div>
@@ -432,8 +432,9 @@
 <div id="books"></div>
 <section id="strategy" hidden>
   <div><strong id="productName"></strong><span id="timing"></span></div>
-  <div><b id="phaseName"></b><span id="planInfo"></span></div>
+  <div><b id="phaseName"></b><b id="simSupport" hidden></b><span id="planInfo"></span></div>
   <select id="interval" aria-label="双图周期"><option value="60">1 分钟</option><option value="300" selected>5 分钟</option><option value="900">15 分钟</option><option value="3600">1 小时</option></select>
+  <button hidden id="reviewPlan" title="核对两腿委托、成交和持仓，不补单或撤单">立即核对</button>
   <button id="armPlan"></button>
   <button hidden id="simExit" onclick="go(0)">退出面板</button>
   <div id="simControls" hidden>
@@ -457,6 +458,6 @@
   </div>
 </section><iframe id="desk" title="Quant 图表工作台"></iframe>
 </div>
-<script src="picker.js"></script><script src="live.js"></script><script src="practice.js"></script><script src="position-pnl.js"></script><script src="/web/price-window.js"></script><script src="trading.js"></script><script src="expand.js"></script><script src="studio.js"></script><script src="ag-sample.js"></script><script src="sim-bars.js"></script><script src="sandbox.js"></script><script src="expiry.js"></script><script>startWorkspace()</script>
+<script src="picker.js"></script><script src="live.js"></script><script src="practice.js"></script><script src="position-pnl.js"></script><script src="/web/price-window.js"></script><script src="trading.js"></script><script src="expand.js?v=review3"></script><script src="studio.js"></script><script src="ag-sample.js"></script><script src="sim-bars.js"></script><script src="sandbox.js"></script><script src="expiry.js?v=review4"></script><script>startWorkspace()</script>
   </body>
 </html>

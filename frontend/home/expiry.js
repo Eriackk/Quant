@@ -32,16 +32,18 @@ async function syncSwitches(){
     const g=contracts[i],plan=items?.[g.series];
     if(button.dataset.saving)return;
     button.disabled=!plan;
+    button.dataset.plannedAt=plan?.at||"";
     button.setAttribute("aria-checked",String(!!plan?.enabled));
     button.firstElementChild.textContent=plan?(plan.enabled?"开":"关"):"—";
     button.closest("tr").querySelector(".openTime").textContent=!plan?"—":
-      ["off","armed"].includes(plan.state)?plan.at.slice(5):phases[plan.state];
-    button.title=plan?.enabled?"关闭后不再自动开新仓，已有持仓仍受管理":"开启后后续月份自动沿用";
+      ["off","armed"].includes(plan.state)?plan.at.slice(5):plan.review_label||phases[plan.state];
+    button.title=plan?.once?"取消单次测试":plan?.enabled?"关闭后不再自动开新仓，已有持仓仍受管理":"开启后后续月份自动沿用";
   });
 }
 async function toggleProduct(button,g){
   const on=button.getAttribute("aria-checked")!=="true";
-  if(on&&!confirm("开启 "+g.title+"（"+productCode(g.series)+"）的 "+(simulated?"本地模拟":"SimNow")+" 自动双卖？后续月份持续生效。到期前三个交易日内，在下一次可用早盘开盘后五分钟按买一价卖开 C、P 各一手。两腿可能分别成交，到期日不开新仓。"))return;
+  const when=button.dataset.plannedAt;
+  if(on&&!confirm("开启 "+g.title+"（"+productCode(g.series)+"）的 "+(simulated?"本地模拟":"SimNow")+" 自动双卖？后续月份持续生效。"+(when?"本期计划 "+when+"（北京时间）。":"")+"按买一价卖开 C、P 各一手。两腿可能分别成交，到期日不开新仓。"))return;
   button.dataset.saving="1";
   button.disabled=true;
   try{
@@ -87,8 +89,10 @@ function openPlan(g){
   $("productName").textContent=g.title+" · "+current.symbol;
   $("timing").textContent=g.expiry+" 到期";
   $("phaseName").textContent="筛选虚值 C / P";
+  $("simSupport").hidden=true;
   $("planInfo").textContent="10 < 最新价 < 100，保留较低侧最高价，另一侧选最近价";
   $("armPlan").hidden=true;
+  $("reviewPlan").hidden=true;
   document.body.style.height="300dvh";
   $("home").hidden=true;
   $("detail").hidden=false;
@@ -183,15 +187,20 @@ async function refreshPlan(version,action){
     const plan=await api("expiry-plan?series="+encodeURIComponent(g.series),action?{action}:null)
       .catch(e=>{if(!action&&e instanceof SyntaxError)return legacyPreview(g);throw e});
     if(version!==planVersion)return;
+    const support=$("simSupport");
+    support.hidden=simulated||!plan.support;
+    support.textContent=plan.support||"";
+    support.style.color=plan.support?.includes("不支持")?"#ffad88":"#bdbdbd";
     if(g.title===productCode(g.series)){
       const item=mains.find(m=>m.code===g.title&&m.exchange===g.series.split(".")[0]);
       if(item){g.title=item.name;$("name").textContent=g.title+" · 标的期货"}
     }
     g.managed=["armed","holding","opening","closing"].includes(plan.state);
-    if(g.state!==plan.state){
+    if(g.state!==plan.state||g.reviewLabel!==plan.review_label){
+      g.reviewLabel=plan.review_label;
       g.state=plan.state;
       report(simulated?"模拟数据 · 本地成交":g.managed?"SimNow · 自动管理中，已锁定手动点价":
-        plan.state==="review"?"SimNow · 请核对持仓和挂单":"SimNow · 手动点价会发送模拟委托");
+        plan.state==="review"?"SimNow · "+(plan.review_label||"请核对持仓和挂单"):"SimNow · 手动点价会发送模拟委托");
     }
     let legs=plan.legs||[],historyLabel="";
     g.waitingPair=!legs.length&&!plan.note&&["off","armed","missed"].includes(plan.state);
@@ -227,7 +236,7 @@ async function refreshPlan(version,action){
     $("timing").textContent=(plan.at?plan.at.slice(5)+" 开仓 · ":"")+g.expiry.slice(5)+" 到期";
     $("phaseName").textContent=plan.state==="holding"?
       (plan.reason?"等待平仓":plan.note?.includes("休市")?"休市等待":plan.stage===2?"第二阶段":plan.stage===1?"第一阶段":"持仓监控")
-      :phases[plan.state]||"等待同步";
+      :plan.review_label||(plan.state==="done"&&!plan.entry?"核对完成":phases[plan.state]||"等待同步");
     $("phaseName").style.color=plan.state==="review"?"#ffad88":"";
     $("phaseName").title="卖开 C、P 各一手 · 收益按成交合计计算 · 达 10% 回落至 2%、达 30% 回落至 0%、单腿归零、−50% 或 +80% 平仓";
     $("planInfo").textContent=[historyLabel,
@@ -237,21 +246,37 @@ async function refreshPlan(version,action){
         "C "+plan.premiums[0]+" · P "+plan.premiums[1]+" · 合计 "+Number((plan.premiums[0]+plan.premiums[1]).toFixed(8)):"",
       plan.entry?"入场 "+plan.entry.price:"",
       plan.pct!=null?plan.pct.toFixed(2)+"% · 阶段 "+plan.stage:"",
-      plan.exit?.price!=null?"出场 "+plan.exit.price:"",plan.reason,plan.note
+      plan.exit?.price!=null?"出场 "+plan.exit.price:"",plan.reason,plan.note,plan.state==="review"&&plan.checked_at?"上次核对 "+plan.checked_at:""
     ].filter(Boolean).join(" · ");
     const takeover=plan.state==="holding",resume=plan.state==="manual";
+    const review=$("reviewPlan");
+    review.hidden=simulated||plan.state!=="review";
+    review.disabled=false;
+    review.textContent="立即核对";
+    review.onclick=()=>{
+      review.disabled=true;
+      review.textContent="核对中…";
+      refreshPlan(++planVersion,"review");
+    };
     button.hidden=["opening","closing","legacy"].includes(plan.state);
-    button.textContent=resume?"恢复策略":takeover?"人工接管":plan.enabled?"关闭品种策略":"开启品种策略";
+    const testing=plan.once&&plan.state==="armed";
+    button.textContent=testing?"取消单次测试":resume?"恢复策略":takeover?"人工接管":plan.enabled?"关闭品种策略":"开启品种策略";
     button.disabled=false;
     button.onclick=()=>{
       if(resume){button.disabled=true;refreshPlan(++planVersion,"resume");return}
-      const prompt=takeover?"停止本次持仓的自动平仓管理？品种开关保持原设置。":plan.enabled?
+      const prompt=testing?"取消本合约的单次开仓测试？":takeover?"停止本次持仓的自动平仓管理？品种开关保持原设置。":plan.enabled?
         "关闭此品种后续自动开仓？已有委托与持仓不变。":
         "开启 "+g.title+" 的 "+(simulated?"本地模拟":"SimNow")+" 自动双卖，后续月份沿用。"+(plan.at?"本期计划 "+plan.at+"，买一价卖开 C、P 各一手。":"本期不会重复开仓。")+"两腿可能分别成交。确认开启？";
       if(takeover||confirm(prompt)){button.disabled=true;refreshPlan(++planVersion,takeover?"takeover":plan.enabled?"stop":"arm")}
     };
   }catch(e){
     if(version!==planVersion)return;
+    if(action==="review"){
+      $("reviewPlan").disabled=false;
+      $("reviewPlan").textContent="重新核对";
+      $("planInfo").textContent=e.message;
+      return;
+    }
     if(action==="resume"){
       button.disabled=false;
       $("planInfo").textContent=e.message;
@@ -261,6 +286,7 @@ async function refreshPlan(version,action){
     g.waitingPair=false;
     sendPreset();
     $("phaseName").textContent="同步失败";
+    $("simSupport").hidden=true;
     $("planInfo").textContent=e.message;
     button.hidden=true;
     if(action)report(e.message);

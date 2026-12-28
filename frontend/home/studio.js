@@ -5,13 +5,34 @@ const stage = $("stage"),
 let progress = 0,
   pending = null,
   muted = false;
-const sounds = ["select", "tap_01", "tap_02", "tap_03", "tap_04", "tap_05"].map(
-  (id) => new Audio("https://www.baseline.agency/music/" + id + ".mp3"),
-);
+const sounds = [
+  "data:audio/mpeg;base64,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",
+  "data:audio/mpeg;base64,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",
+  "data:audio/mpeg;base64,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",
+  "data:audio/mpeg;base64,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",
+  "data:audio/mpeg;base64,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",
+  "data:audio/mpeg;base64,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"
+].map((src) => new Audio(src));
+let buttonContext;
+function enableButtonGain() {
+  if (!window.AudioContext) return;
+  if (!buttonContext) {
+    buttonContext = new AudioContext();
+    const gain = buttonContext.createGain();
+    gain.gain.value = 2;
+    gain.connect(buttonContext.destination);
+    for (const sound of sounds)
+      buttonContext.createMediaElementSource(sound).connect(gain);
+  }
+  if (buttonContext.state === "suspended") buttonContext.resume();
+}
+addEventListener("pointerdown", enableButtonGain, { passive: true });
+addEventListener("keydown", enableButtonGain);
 function play(index) {
   if (muted) return;
+  if (navigator.userActivation?.hasBeenActive) enableButtonGain();
   const a = sounds[index];
-  a.volume = 0.225;
+  a.volume = 0.6;
   a.currentTime = 0;
   a.play().catch(() => {});
 }
@@ -36,7 +57,10 @@ $("sound").onclick = () => {
   if (muted) sounds.forEach((a) => a.pause());
 };
 function go(n) {
-  glideTo(n * innerHeight, 460);
+  window.scrollTo({
+    top: innerHeight * n,
+    behavior: reduce ? "instant" : "smooth",
+  });
 }
 function enter() {
   pending = null;
@@ -60,16 +84,6 @@ $("days").addEventListener("click", () => {
   if (!$("detail").hidden) $("back").click();
 });
 const clamp = (x) => Math.min(1, Math.max(0, x));
-// The horizontal rule leads the gesture. Both axes are reversible and
-// share the same endpoints, without timers that outlive a direction change.
-function phase(p, start, end) {
-  const u = clamp((p - start) / (end - start));
-  return u * u * (3 - 2 * u);
-}
-function ruleProgress(p) {
-  return reduce ? {x:p, y:p} : {x:phase(p,.14,1), y:phase(p,0,.78)};
-}
-let velocity = 0;
 let visualY = scrollY,
   targetY = scrollY,
   lastTime = 0,
@@ -79,18 +93,14 @@ function layout(force = false) {
   const raw = clamp(visualY / innerHeight),
     t = raw * raw * (3 - 2 * raw),
     small = innerWidth <= 800;
-  const deskProgress = prepared ? clamp(visualY / innerHeight - 1) : 0;
-  if (prepared) expandDesk(deskProgress, force);
+  if (prepared) expandDesk(clamp(visualY / innerHeight - 1), force);
   if (!force && raw === previousRaw && !pending) return;
   previousRaw = raw;
   progress = t;
-  const axes = ruleProgress(raw);
-  const x = 55 - (small ? 5 : 24) * axes.x,
-    y = 51 - 30 * axes.y;
-  if (!deskProgress) {
-    stage.style.setProperty("--x", x + "%");
-    stage.style.setProperty("--y", y + "%");
-  }
+  const x = 55 - (small ? 5 : 24) * t,
+    y = 51 - 30 * t;
+  stage.style.setProperty("--x", x + "%");
+  stage.style.setProperty("--y", y + "%");
   stage.classList.toggle("compact", small && t > 0.5);
   const lift = Math.min(innerHeight * 0.255, innerWidth * 0.135 + 65);
   stage.style.setProperty("--lift", -lift * (1 - t) + "px");
@@ -115,69 +125,34 @@ function layout(force = false) {
   if (!$("detail").hidden && t > 0.5) draw();
 }
 
-let settleTimer, glideFrame = 0, dragging = false;
-function interruptSnap() {
+let settleTimer;
+let holdingPage = false;
+function settleNearPage(position) {
   clearTimeout(settleTimer);
-  cancelAnimationFrame(glideFrame);
-  glideFrame = 0;
-  stage.classList.remove("opening");
-}
-function glideTo(edge, duration) {
-  interruptSnap();
-  const from = scrollY, start = performance.now();
-  const distance = edge - from;
-  function step(now) {
-    const t = reduce ? 1 : clamp((now - start) / duration);
-    const eased = t * t * (3 - 2 * t);
-    scrollTo({top: from + distance * eased, behavior: "instant"});
-    glideFrame = t < 1 ? requestAnimationFrame(step) : 0;
-  }
-  step(start);
-}
-function settleNearPage() {
-  clearTimeout(settleTimer);
-  if (glideFrame || dragging) return;
+  const edge = Math.round(position / innerHeight) * innerHeight;
+  if (holdingPage || Math.abs(edge - position) < 1) return;
   settleTimer = setTimeout(() => {
-    const page = Math.min(prepared ? 2 : 1, Math.round(scrollY / innerHeight));
-    const distance = Math.abs(page * innerHeight - scrollY);
-    if (distance > .5) glideTo(page * innerHeight, 160 + 180 * distance / innerHeight);
-  }, 145);
+    if (scrollY === position && !holdingPage)
+      window.scrollTo({ top: edge, behavior: reduce ? "instant" : "smooth" });
+  }, 160);
 }
-addEventListener("wheel", e => {
-  if(e.ctrlKey || e.metaKey || e.defaultPrevented || !e.deltaY) return;
-  interruptSnap();
-  settleNearPage();
-}, {passive:true});
-addEventListener("pointerdown", () => { dragging = true; interruptSnap(); });
-function releaseScroll() {
-  dragging = false;
-  settleNearPage();
-}
-addEventListener("pointerup", releaseScroll);
-addEventListener("pointercancel", releaseScroll);
-addEventListener("blur", releaseScroll);
-addEventListener("keydown", e => {
-  if (["PageUp","PageDown","Home","End","ArrowUp","ArrowDown"," "].includes(e.key)) {
-    interruptSnap();
-    settleNearPage();
-  }
+addEventListener("wheel", () => settleNearPage(scrollY), { passive: true });
+addEventListener("pointerdown", () => {
+  holdingPage = true;
+  clearTimeout(settleTimer);
 });
+function releasePage() {
+  holdingPage = false;
+  settleNearPage(scrollY);
+}
+addEventListener("pointerup", releasePage);
+addEventListener("pointercancel", releasePage);
 function renderScroll(now) {
   frame = 0;
   const dt = lastTime ? Math.min(48, now - lastTime) : 16;
   lastTime = now;
-  // Critically damped spring, integrated in milliseconds. Preserve velocity
-  // when the wheel reverses, but never overshoot the physical scroll range.
-  const rate = .043, decay = Math.exp(-rate * dt);
-  const offset = visualY - targetY, slope = velocity + rate * offset;
-  const next = targetY + (offset + slope * dt) * decay;
-  velocity = (velocity - rate * slope * dt) * decay;
-  visualY = Math.max(0, Math.min(innerHeight * (prepared ? 2 : 1), next));
-  if (visualY !== next) velocity = 0;
-  if (reduce || Math.abs(targetY - visualY) < .5) {
-    visualY = targetY;
-    velocity = 0;
-  }
+  visualY += (targetY - visualY) * (reduce ? 1 : 1 - Math.exp(-dt / 55));
+  if (Math.abs(targetY - visualY) < 0.5) visualY = targetY;
   layout();
   if (visualY !== targetY) frame = requestAnimationFrame(renderScroll);
   else lastTime = 0;
@@ -186,23 +161,27 @@ addEventListener(
   "scroll",
   () => {
     const next = scrollY;
-    settleNearPage();
+    settleNearPage(next);
+    // Discard the previous direction's latency immediately on reversal.
+    if (
+      (next - targetY) * (targetY - visualY) < 0 &&
+      (next - visualY) * (targetY - visualY) > 0
+    )
+      visualY = next;
     targetY = next;
     if (!frame) frame = requestAnimationFrame(renderScroll);
   },
   { passive: true },
 );
 addEventListener("resize", () => {
-  interruptSnap();
-  velocity = 0;
   visualY = targetY = scrollY;
   layout(true);
-  settleNearPage();
 });
 layout();
 if (!reduce && scrollY === 0) {
   stage.classList.add("opening");
   setTimeout(() => stage.classList.remove("opening"), 1350);
+  addEventListener("scroll", () => stage.classList.remove("opening"), {once:true});
 }
 function wave(time) {
   if (progress < 0.46) {

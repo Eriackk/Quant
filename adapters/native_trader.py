@@ -155,6 +155,15 @@ class NativeTrader:
             return number
 
     def query(self, label, _):
+        if label.startswith("instrument:"):
+            symbol = label.split(":", 1)[1]
+            if not re.fullmatch(r"[A-Za-z0-9-]{1,80}", symbol):
+                raise ValueError("Invalid instrument")
+            number = self._command("I", "S " + symbol)
+            reply, rows = self._wait(lambda tag, args: tag in {"DONE", "BUSY"} and args[:1] == [number])
+            if len(reply) > 1:
+                raise QueryBusy(reply[1])
+            return {args[1] for tag, args in rows if tag == "I" and args[0] == symbol}
         number = self._command({"funds": "A", "positions": "P", "orders": "O", "trades": "F"}[label])
         reply, rows = self._wait(lambda tag, args: tag in {"DONE", "BUSY"} and args[:1] == [number])
         if len(reply) > 1:

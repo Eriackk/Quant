@@ -2,6 +2,8 @@ from datetime import date, timedelta
 import re
 from market.silver_hours import business_day
 
+NIGHT_TEST = {"CZCE.MA702": "2026-12-28 21:05"}
+
 def schedule(group):
     day = date.fromisoformat(group["expiry"])
     if day.year not in (2026, 2027):
@@ -20,7 +22,10 @@ def product(series):
 
 
 def next_open(group, now):
-    """Beijing morning only. The expiry date is never eligible."""
+    """Use the single test minute before returning to the normal calendar."""
+    test = NIGHT_TEST.get(group["series"])
+    if test and now.strftime("%Y-%m-%d %H:%M") <= test and test[:10] < group["expiry"]:
+        return test
     first = schedule(group)
     if not first:
         return None
