@@ -245,3 +245,54 @@ def test_review_unavailable_pair(case,issue):
         assert result["review_label"]=="核对完成"
         assert "不支持" in result["note"]
     assert len(case.sent)==2
+
+
+@pytest.mark.parametrize("cost,expected,exit_reason",[(97,2,None),(98,1,"阶段回撤"),(104,1,"阶段回撤")])
+def test_reconnect_rebound(cost,expected,exit_reason):
+    job=dict(entry={"price":100},stage=0)
+    candidate=dict(stage=1,reason="阶段回撤",source="分钟估算",peak=15)
+    assert recovery.restore_stage(job,candidate,[cost/2]*2)==exit_reason
+    assert job["stage"]==expected and job["peak"]==15
+
+
+def test_reconnect_missing_minutes_never_downgrade():
+    t=datetime.fromisoformat("2026-12-28T09:10:00+08:00").timestamp()
+    job=dict(entry={"price":100,"ts":t-120},stage=2,series=FUT,legs=["C","P"])
+    rows=[{"ts":t,"close":40},{"ts":t+60,"close":51}]
+    assert not recovery.minute_replay(job,[rows,rows[:1]],t,t+120)
+    assert job["stage"]==2
+    assert recovery.minute_replay(job,[rows,rows],t,t+120)
+    assert job["reason"]=="阶段回撤"
+
+
+def test_last_display_is_not_account(tmp_path,monkeypatch):
+    import json
+    path=tmp_path/"last.json"
+    a=dict(funds=[dict(balance=200,profit=3,margin=20,available=180)],positions=[dict(symbol="A",position=1)])
+    for k,v in dict(display_file=path,display_snapshot=None,display_saved=0,account=a,
+                    funds_version=1,position_version=1,account_ready=True,
+                    books={"A":dict(last=10,multiplier=5,valid_last=True)}).items():
+        monkeypatch.setattr(ladder,k,v)
+    ladder.remember_display()
+    a["funds"][0]["balance"]=205
+    ladder.remember_display()
+    a.clear()
+    ladder.remember_display(final=True)
+    data=json.loads(path.read_text())
+    assert data["funds"]["balance"]==205 and data["marks"]["A"]["last"]==10
+    assert not ladder.account
+
+
+def test_reconnect_checks_current_positions_and_prices(case):
+    hold(case)
+    case.job["_restoring"]=dict(source="分钟估算",reason="阶段回撤",stage=1,
+                                peak=13,end=case.clock.now.return_value.timestamp())
+    case.engine.account_ready=False
+    case.step()
+    assert "_restoring" in case.job
+    case.engine.account_ready=True
+    for book in case.engine.books.values():
+        book["last"]=50
+    case.step()
+    assert case.job["stage"]==2 and not case.job["gap"] and not case.job["reason"]
+    assert len(case.sent)==2

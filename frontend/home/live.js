@@ -17,6 +17,7 @@ async function api(path,data){
 }
 const busy=new Set(),canceling=new Set(),orderIds=new Set();
 let marketClosed=false;
+let lastDisplay=null;
 let connectionLabel="等待连接";
 let fundsPending=false,accountReady=false,quotesReady=false,accountFunds=null,orderHistory=[];
 function isFresh(book){
@@ -65,11 +66,13 @@ function setConnection(text){
 function applyState(s){
   const becameReady=!quotesReady&&s.market==="ready";
   marketClosed=s.connection==="closed";
-  accountReady=s.connected;
+  accountReady=s.connected&&s.connection==="ready";
+  lastDisplay=accountReady?null:s.display_snapshot;
   quotesReady=s.market==="ready";
   if(becameReady&&prepared)watchBooks();
   const a=s.account;
   connectionLabel=({closed:"休市等待",connecting:"正在连接",retry:"自动重连",error:"登录异常",syncing:"同步账户",ready:"已连接"})[s.connection]||"未连接";
+  if(lastDisplay)connectionLabel+=" · "+(marketClosed?"休市前最后记录 ":"上次记录 ")+lastDisplay.at;
   const status="SimNow "+connectionLabel;
   setConnection(status+(quotesReady?" · 天勤行情":" · 天勤未就绪"));
   fundsPending=s.funds_pending;

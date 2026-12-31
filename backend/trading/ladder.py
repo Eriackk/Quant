@@ -82,6 +82,38 @@ account = {}
 account_ready = False
 market = "connecting"
 configured_user = None
+display_file = None
+display_snapshot = None
+display_saved = 0
+
+
+def remember_display(final=False):
+    """Only the presentation layer reads this cache. Never replace account."""
+    global display_snapshot, display_saved
+    if display_file is None:
+        return
+    funds = account.get("funds")
+    if (not final and account_ready and funds_version == position_version and funds
+            and "positions" in account and all(isinstance(funds[0].get(k),(int,float))
+            and isfinite(funds[0][k]) for k in ("balance","available","margin","profit"))):
+        marks = {}
+        for pos in account["positions"]:
+            symbol = pos["symbol"]
+            book = books.get(symbol,{})
+            if book.get("multiplier") and book.get("valid_last") and book.get("last") is not None:
+                marks[symbol] = {k:book.get(k) for k in ("last","multiplier","valid_last","stamp")}
+            elif display_snapshot and symbol in display_snapshot["marks"]:
+                marks[symbol] = display_snapshot["marks"][symbol]
+        display_snapshot = dict(at=datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S"),
+                                funds=dict(funds[0]),positions=[dict(p) for p in account["positions"]],marks=marks)
+    if display_snapshot and (final or monotonic()-display_saved>=10):
+        try:
+            tmp=display_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(display_snapshot,allow_nan=False),encoding="utf8")
+            tmp.replace(display_file)
+            display_saved=monotonic()
+        except (OSError,ValueError,TypeError) as exc:
+            print("Account snapshot:",type(exc).__name__)
 connection_phase = "connecting"
 trader = None
 trade_lock = Lock()
@@ -392,6 +424,7 @@ def refresh_account():
             return
         if not connection_window(datetime.now(TZ)):
             if account_ready:
+                remember_display(final=True)
                 with trade_lock:
                     account={}
                     invalidate_positions()
@@ -423,6 +456,7 @@ def refresh_account():
                             break
             failures=0
             account_ready = len(account) == 4
+            remember_display()
             connection_phase = "ready" if account_ready else "syncing"
             # A report consumed by read_funds is already covered. Do not
             # immediately repeat the same query. Never lose a newer report.
@@ -596,6 +630,7 @@ def state():
             trade_lock.release()
     return jsonify(connection=connection_state(), replace_mode="A", symbols=list(books), books=books.copy(), market=market,
                    connected=bool(trader and trader.online and account_ready), account=live_account(),
+                   display_snapshot=None if connection_state()=="ready" else display_snapshot,
                    funds_pending=funds_version != position_version,
                    query_ms=query_ms.copy(), events=events[:],
                    journal=[{k:v for k,v in row.items() if not k.startswith("_")}
@@ -945,13 +980,20 @@ def market_loop():
 
 def main(password=None, open_browser=True):
     from strategies import engine
-    global configured_user
+    global configured_user, display_snapshot, display_file
     import hashlib
     config=LOCAL/"simnow.json"
     if config.exists():
         uid=json.loads(config.read_text(encoding="utf-8-sig"))["user"]
         configured_user=uid
         namespace=hashlib.sha256(uid.encode()).hexdigest()[:20]
+        display_file=LOCAL/("last-display-"+namespace+".json")
+        try:
+            cached=json.loads(display_file.read_text(encoding="utf8"))
+            if isinstance(cached,dict) and {"at","funds","positions","marks"}<=cached.keys():
+                display_snapshot=cached
+        except (OSError,ValueError):
+            pass
         engine.expiry_options.ROOT=LOCAL/"expiry-jobs"/namespace
     engine.install(sys.modules[__name__])
     with make_server("127.0.0.1",5353,app,threaded=True) as http:

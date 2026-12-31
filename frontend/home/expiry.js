@@ -188,7 +188,7 @@ async function refreshPlan(version,action){
       .catch(e=>{if(!action&&e instanceof SyntaxError)return legacyPreview(g);throw e});
     if(version!==planVersion)return;
     const support=$("simSupport");
-    support.hidden=simulated||!plan.support;
+    support.hidden=simulated||!plan.support||!!(plan.entry&&plan.support.includes("未连接"));
     support.textContent=plan.support||"";
     support.style.color=plan.support?.includes("不支持")?"#ffad88":"#bdbdbd";
     if(g.title===productCode(g.series)){
@@ -235,9 +235,17 @@ async function refreshPlan(version,action){
     sendPreset();
     $("timing").textContent=(plan.at?plan.at.slice(5)+" 开仓 · ":"")+g.expiry.slice(5)+" 到期";
     $("phaseName").textContent=plan.state==="holding"?
-      (plan.reason?"等待平仓":plan.note?.includes("休市")?"休市等待":plan.stage===2?"第二阶段":plan.stage===1?"第一阶段":"持仓监控")
+      (plan.reason?"等待平仓":plan.note?.includes("休市")?"休市等待":"持仓监控")
       :plan.review_label||(plan.state==="done"&&!plan.entry?"核对完成":phases[plan.state]||"等待同步");
     $("phaseName").style.color=plan.state==="review"?"#ffad88":"";
+    if(plan.entry && ["holding","manual","closing","review"].includes(plan.state)){
+      const badge=document.createElement("span");
+      badge.className="riskStage";
+      badge.classList.toggle("uncertain",!!plan.gap);
+      badge.textContent=recoverySummary(plan);
+      badge.title=plan.gap?"先前有行情缺口，当前保留已记录阶段，恢复交易后核对。":plan.recovery_note||"收益按开仓权利金计算";
+      if(live&&marketClosed)badge.title+=" · 报价时间 "+legs.map(code=>(lastDisplay?.marks?.[shortCode(code)]??broker.books[shortCode(code)])?.stamp?.slice(0,19)||"—").join(" / ");$("phaseName").append(badge);
+    }
     $("phaseName").title="卖开 C、P 各一手 · 收益按成交合计计算 · 达 10% 回落至 2%、达 30% 回落至 0%、单腿归零、−50% 或 +80% 平仓";
     $("planInfo").textContent=[historyLabel,
       !g.underlying?"标的期货暂缺":"",
@@ -245,8 +253,8 @@ async function refreshPlan(version,action){
       !plan.entry&&plan.premiums?.length===2?
         "C "+plan.premiums[0]+" · P "+plan.premiums[1]+" · 合计 "+Number((plan.premiums[0]+plan.premiums[1]).toFixed(8)):"",
       plan.entry?"入场 "+plan.entry.price:"",
-      plan.pct!=null?plan.pct.toFixed(2)+"% · 阶段 "+plan.stage:"",
-      plan.exit?.price!=null?"出场 "+plan.exit.price:"",plan.reason,plan.note,plan.state==="review"&&plan.checked_at?"上次核对 "+plan.checked_at:""
+      plan.pct!=null&&plan.state==="done"?"权利金收益率 "+plan.pct.toFixed(2)+"%":"",
+      plan.exit?.price!=null?"出场 "+plan.exit.price:"",plan.reason,plan.entry&&(plan.note==="休市等待"||plan.note?.startsWith("重连中")||plan.note?.startsWith("历史行情不完整"))?"":plan.note,plan.state==="review"&&plan.checked_at?"上次核对 "+plan.checked_at:""
     ].filter(Boolean).join(" · ");
     const takeover=plan.state==="holding",resume=plan.state==="manual";
     const review=$("reviewPlan");

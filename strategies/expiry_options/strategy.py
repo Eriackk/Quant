@@ -404,20 +404,38 @@ def step(job, engine):
             return
         old = job.get("stage",0)
         last=job.get("last_check",now.timestamp())
-        if now.timestamp()-last>8:
+        prices=[b["last"] for b in books]
+        if job.get("_restoring") and not job.get("closed"):
+            actual=recovery.snapshot(job,engine)
+            if not actual or job.get("basis",actual)!=actual:
+                job["note"]="重连中 · 等待账户与双腿持仓核对"
+                return
+            candidate=job.pop("_restoring")
+            reason=recovery.restore_stage(job,candidate,prices)
+            save(job,gap=False,gap_start=None,last_check=candidate["end"],reason=reason,
+                 triggered=now.timestamp() if reason else None,stage=job["stage"])
+            if not reason:
+                return
+        elif not job.get("closed") and (now.timestamp()-last>8 or job.get("gap")) and monotonic()>=job.get("_retry_at",0):
+            start=(job.get("gap_start") or job["entry"]["ts"]) if job.get("gap") else last
             end=min(datetime.fromisoformat(b["stamp"]).replace(tzinfo=TZ).timestamp() for b in books)
+            job["note"]="重连中 · 回放缺失行情"
             try:
-                streams=[fetch("bars",symbol=s,period=0,days=30)["bars"] for s in legs]
-                complete=recovery.replay(job,streams,last,end)
+                candidate=recovery.reconstruct(job,start,end,fetch)
             except (ValueError,OSError,KeyError,RuntimeError):
-                complete=False
-            save(job,gap=job.get("gap",False) or not complete,last_check=now.timestamp(),stage=job.get("stage",0),reason=job.get("reason"))
+                candidate=None
+            if candidate:
+                job.pop("_retry_at",None)
+                job["_restoring"]=dict(candidate,end=end)
+                job["note"]="重连中 · 等待最新行情复核"
+            else:
+                job["_retry_at"]=monotonic()+60
+                save(job,gap=True,gap_start=start,last_check=last)
             return
-        if now.timestamp()-last>=3:
-            save(job,last_check=now.timestamp())
-        reason = risk(job,[b["last"] for b in books])
-        if reason or old!=job["stage"]:
-            save(job,reason=reason,stage=job["stage"],triggered=now.timestamp() if reason else None)
+        else:
+            reason = risk(job,prices)
+            if reason or old!=job["stage"] or now.timestamp()-last>=3:
+                save(job,last_check=now.timestamp(),reason=reason,stage=job["stage"],triggered=now.timestamp() if reason else None)
     if manual:
         job["note"]="人工接管 · 已触发平仓条件" if job.get("reason") else "人工接管"
         return

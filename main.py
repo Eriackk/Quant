@@ -35,12 +35,27 @@ def listening(port):
         sock.settimeout(.25)
         return sock.connect_ex(("127.0.0.1",port)) == 0
 
+def existing_large_order():
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", 5340, timeout=2)
+    try:
+        conn.request("GET", "/")
+        response = conn.getresponse()
+        return response.status == 200 and b"<title>Large Order</title>" in response.read(8192)
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
 def start():
     import msvcrt
     lock = (RUN / "instance.lock").open("a+b")
     msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
     offline = "--offline" in sys.argv
     ports = list(SERVICES)
+    if not offline and listening(5340) and existing_large_order():
+        print("Using existing Large Order on port 5340", flush=True)
+        ports.remove(5340)
     for port in ports:
         if listening(port):
             raise SystemExit(f"Port {port} already in use")

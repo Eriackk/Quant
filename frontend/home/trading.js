@@ -89,12 +89,13 @@ function renderPractice() {
     const stale=live&&!isFresh(b);
     el.classList.toggle("stale",stale);
     el.querySelector(".bookTitle").title=(stale?"行情停更 · ":"报价 ")+(b?.stamp||"等待中")+" · 右键设置";
-    const pnl=positionPnl(practice.positions,s,b);
+    const cached=live&&lastDisplay;
+    const pnl=cached?positionPnl(cached.positions,s,cached.marks[s]):positionPnl(practice.positions,s,b);
     const info=el.querySelector(".legInfo");
     info.firstElementChild.textContent=pnl.summary;
     info.lastElementChild.className=pnl.tone;
     info.lastElementChild.textContent=pnl.text==="—"?"—":pnl.text+" 元";
-    info.title="持仓浮盈亏（元） · "+(stale?"上次报价 · ":"")+"右键设置";
+    info.title=cached?"快照浮盈亏 · "+(cached.marks[s]?.stamp||cached.at):"持仓浮盈亏（元） · "+(stale?"上次报价 · ":"")+"右键设置";
     if(!b?.tick||!(b.last||b.anchor)){
       setHTML(levels,'<div class="waiting">等待天勤盘口</div>');
       continue;
@@ -165,7 +166,7 @@ function renderPractice() {
       );
     view.center = range.center;
   }
-  const f = practice.funds();
+  const f = live&&lastDisplay?lastDisplay.funds:practice.funds();
   if(live){
     const stale=pair.filter(s=>!isFresh(broker.books[s]));
     $("linkState").textContent=("SimNow "+connectionLabel)+
@@ -173,7 +174,7 @@ function renderPractice() {
   }
   syncSummary(f);
   setHTML($("cash"),
-    (live?'<div class="sim">SimNow<br>'+(accountReady?(fundsPending?"资金同步中":"模拟账户"):connectionLabel)+'</div>':'<div class="sim">本地模拟<br>练习账户</div>') +
+    (live?'<div class="sim">SimNow<br>'+(lastDisplay?(marketClosed?"休市前快照":"上次快照"):accountReady?(fundsPending?"资金同步中":"模拟账户"):connectionLabel)+'</div>':'<div class="sim">本地模拟<br>练习账户</div>') +
     [
       ["账户权益", f.balance],
       ["可用资金", f.available],
@@ -183,12 +184,12 @@ function renderPractice() {
     ]
       .map(([label, v]) => "<div>" + label + "<b>" + money(v) + "</b></div>")
       .join(""));
-  const pos = practice.positions.map((p) => [
+  const pos = (live&&lastDisplay?lastDisplay.positions:practice.positions).map((p) => [
     p.symbol,
     p.direction === "2" ? "多" : "空",
     p.position + " 手",
     "均价 " +
-      money(p.open_cost / p.position / practice.books[p.symbol]?.multiplier),
+      money(p.open_cost / p.position / (live&&lastDisplay?lastDisplay.marks:practice.books)[p.symbol]?.multiplier),
     "冻结 " + p.frozen,
   ]);
   const orders = open.map((r) => [
@@ -328,6 +329,7 @@ window.addEventListener("resize", () => {
 });
 
 function syncSummary(f) {
+  if(live&&lastDisplay)f=lastDisplay.funds;
   document.querySelector(".funds h1").firstChild.nodeValue =
     money(f.balance) + " ";
   $("dayProfit").textContent = money(live?f.profit:f.balance - 1000000);

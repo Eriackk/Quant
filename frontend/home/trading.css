@@ -545,6 +545,8 @@
 #strategy strong {font-size:15px}
 #strategy span {color:#bdbdbd}
 #strategy #phaseName {color:#85daba}
+#strategy #phaseName .riskStage {display:inline-block;margin-left:10px;padding:2px 7px;border-radius:3px;background:#203831;color:#a2ead3}
+#strategy #phaseName .riskStage.uncertain {background:#442f21;color:#ffc394}
 #strategy #armPlan, #strategy #reviewPlan {background:#eee;color:#161616;padding:7px 12px;font-weight:bold}
 #strategy #reviewPlan {background:#ffbd91}
 #strategy #armPlan:disabled {opacity:.45}

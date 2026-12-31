@@ -88,3 +88,70 @@ def reconcile_orders(job,engine):
         job["closed"]=list(filled)
         return "holding"
     return "review"
+
+
+def minute_replay(job, streams, start, end):
+    """Use only paired, closed trading minutes. Never mix separate intrabar lows."""
+    from market.sessions import active
+    first = int(start//60)*60
+    if start <= job["entry"]["ts"]+1:
+        first += 60
+    expected = [t for t in range(first,int(end//60)*60,60)
+                if active(datetime.fromtimestamp(t,TZ),job["series"],job.get("hours"))]
+    if not expected:
+        return False
+    tables=[{int(r["ts"]):r["close"] for r in rows} for rows in streams]
+    if len(tables)!=2 or any(t not in table for table in tables for t in expected):
+        return False
+    for t in expected:
+        prices=[table[t] for table in tables]
+        reason=risk(job,prices)
+        if reason:
+            job.update(reason=reason,triggered=t+60)
+            break
+    return True
+
+
+def reconstruct(job,start,end,fetch):
+    """Replay in isolation. Keep the active job unchanged until fresh quotes arrive."""
+    candidate=dict(entry=job["entry"],series=job["series"],hours=job.get("hours"),
+                   stage=job.get("stage",0))
+    if job.get("peak") is not None:
+        candidate["peak"]=job["peak"]
+    if end<=start:
+        return None
+    if end-start<=1800:
+        try:
+            streams=[fetch("bars",symbol=s,period=0,days=(end-start+120)/86400,
+                           since=start-8)["bars"] for s in job["legs"]]
+            if replay(candidate,streams,start,end):
+                candidate["source"]="逐笔"
+                return candidate
+        except (OSError,RuntimeError,ValueError,KeyError):
+            pass
+    dates={"from":datetime.fromtimestamp(start,TZ).date().isoformat(),
+           "to":datetime.fromtimestamp(end,TZ).date().isoformat()}
+    streams=[fetch("bars",symbol=s,period=60,since=int(start//60)*60,**dates)["bars"]
+             for s in job["legs"]]
+    if minute_replay(candidate,streams,start,end):
+        candidate["source"]="分钟估算"
+        return candidate
+    return None
+
+
+def restore_stage(job, candidate, prices):
+    pct=round(100*(job["entry"]["price"]-sum(prices))/job["entry"]["price"],6)
+    stage=max(job.get("stage",0),candidate["stage"])
+    reason=candidate.get("reason")
+    message=candidate["source"]+"回放完成"
+    if reason=="阶段回撤" and pct>2:
+        stage=2
+        message+=" · 回撤后盈利恢复至 2% 以上，进入第 2 阶段"
+    elif reason:
+        message+=" · 历史触发"+reason+"，按实时行情复核"
+    job["stage"]=stage
+    if candidate.get("peak") is not None:
+        job["peak"]=max(job.get("peak",candidate["peak"]),candidate["peak"])
+    job["recovery_note"]=message
+    # Historical prices are not executable. Confirm all exits from live quotes.
+    return risk(job,prices)
