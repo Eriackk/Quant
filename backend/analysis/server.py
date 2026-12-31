@@ -22,6 +22,13 @@ app = Flask(__name__, static_folder=None)
 engine = LiveEngine(start_paused=True)
 
 
+@app.before_request
+def check_origin():
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.headers.get("Origin") not in (None, request.host_url.rstrip("/")):
+            return jsonify({"ok": False, "error": "来源无效"}), 403
+
+
 @app.get("/")
 def index():
     return send_from_directory(STATIC, "index.html")
