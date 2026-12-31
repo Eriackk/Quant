@@ -47,6 +47,15 @@ PRODUCTS = {
     },
 }
 
+# Options-only index products mapped to their underlying futures product code.
+INDEX_OPTION_PRODUCTS = {
+    "CFFEX": {
+        "IO": ("IF", ("沪深300股指期权", "沪深300期权")),
+        "HO": ("IH", ("上证50股指期权", "上证50期权")),
+        "MO": ("IM", ("中证1000股指期权", "中证1000期权")),
+    },
+}
+
 
 def compact_query(value: str) -> str:
     return re.sub(r"[\s._-]+", "", str(value or "")).lower()
@@ -70,4 +79,7 @@ def product_from_instrument(instrument: str) -> str:
 
 def display_name(exchange: str, product: str) -> str:
     names = PRODUCTS.get(exchange, {}).get(product) or PRODUCTS.get(exchange, {}).get(product.lower())
-    return names[0] if names else product
+    if names:
+        return names[0]
+    entry = INDEX_OPTION_PRODUCTS.get(exchange, {}).get(product.upper())
+    return entry[1][0] if entry else product

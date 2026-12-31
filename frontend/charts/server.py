@@ -22,7 +22,7 @@ from flask import Flask, jsonify, request, send_from_directory, copy_current_req
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
-from core.contract_catalog import PRODUCTS, compact_query  # noqa: E402
+from core.contract_catalog import INDEX_OPTION_PRODUCTS, PRODUCTS, compact_query  # noqa: E402
 
 from dotenv import load_dotenv  # noqa: E402
 
@@ -235,9 +235,21 @@ def product(query):
     found = [(exchange, code, names) for exchange, products in PRODUCTS.items()
              for code, names in products.items()
              if key == code.lower() or any(key == compact_query(name) for name in names)]
+    if not found:
+        found = [(exchange, code, names) for exchange, products in INDEX_OPTION_PRODUCTS.items()
+                 for code, (_, names) in products.items()
+                 if key == code.lower() or any(key == compact_query(name) for name in names)]
     if len(found) != 1:
         raise ValueError("品种不唯一或未收录，请输入完整品种名或代码")
     return found[0]
+
+
+def index_option_underlying(exchange, contract):
+    match = re.fullmatch(r"([A-Za-z]+)(\d{3,4})", contract)
+    if not match:
+        return None
+    entry = INDEX_OPTION_PRODUCTS.get(exchange, {}).get(match.group(1).upper())
+    return f"{exchange}.{entry[0]}{match.group(2)}" if entry else None
 
 
 def safe_symbol(symbol):
@@ -275,7 +287,8 @@ def visible_contracts(rows, futures, quotes):
         if not parts:
             continue
         contract, side, strike = parts
-        underlying = row["symbol"].split(".", 1)[0] + "." + contract
+        exchange = row["symbol"].split(".", 1)[0]
+        underlying = index_option_underlying(exchange, contract) or (exchange + "." + contract)
         price = prices.get(underlying)
         if price is None:
             missing += 1
@@ -467,11 +480,15 @@ def contracts():
         if _catalog is None:
             return jsonify(ok=False, initializing=not bool(_catalog_error),
                            error=_catalog_error or f"天勤初始化：{_init_progress['stage']}，请稍候"), 503
+        index_option = INDEX_OPTION_PRODUCTS.get(exchange, {}).get(code)
         futures, options = _catalog.get((exchange, code.lower()), ([], []))
+        if index_option:
+            futures = _catalog.get((exchange, index_option[0].lower()), ([], []))[0]
         if request.args.get("batch_otm") == "1":
             prefix = f"{exchange}.{code}".lower()
-            future_pattern = re.compile(re.escape(prefix) + r"\d{3,4}$")
-            exact = prefix + match.group("month") if match else None
+            future_prefix = f"{exchange}.{index_option[0]}".lower() if index_option else prefix
+            future_pattern = re.compile(re.escape(future_prefix) + r"\d{3,4}$")
+            exact = future_prefix + match.group("month") if match else None
             months = {symbol.lower(): {"symbol": symbol, "expired": False}
                       for symbol in futures}
             for key, symbol in expired_contracts(exchange, "FUTURE").items():
@@ -486,7 +503,7 @@ def contracts():
             for key, symbol in option_symbols.items():
                 if not key.startswith(prefix) or not (parts := option_parts(symbol)):
                     continue
-                underlying = f"{exchange}.{parts[0]}".lower()
+                underlying = (index_option_underlying(exchange, parts[0]) or f"{exchange}.{parts[0]}").lower()
                 if underlying in months:
                     rows.append({"symbol": symbol, "underlying": months[underlying]["symbol"],
                                  "option_type": parts[1], "strike": parts[2],
@@ -530,7 +547,7 @@ def contracts():
         future_set = {symbol.lower() for symbol in futures}
         option_symbols = {symbol for symbol in options
                           if (parts := option_parts(symbol)) and
-                          f"{exchange}.{parts[0]}".lower() in future_set}
+                          (index_option or f"{exchange}.{parts[0]}".lower() in future_set)}
         rows = [{"symbol": symbol, "name": symbol.split(".", 1)[1],
                  "kind": "option" if symbol in option_symbols else "future",
                  "expiry": 0, "underlying": ""}
@@ -634,7 +651,8 @@ def contract_expiry():
     try:
         symbol = safe_symbol(request.args.get("symbol", ""))
         parts = option_parts(symbol)
-        underlying = symbol.split(".", 1)[0] + "." + parts[0] if parts else symbol
+        exchange = symbol.split(".", 1)[0]
+        underlying = (index_option_underlying(exchange, parts[0]) or exchange + "." + parts[0]) if parts else symbol
         symbols = [symbol, underlying] if parts else [symbol]
         rows = tq().query_symbol_info(symbols)
         expiry = None
